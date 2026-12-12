@@ -165,6 +165,7 @@ class WhoIsGMTests(unittest.IsolatedAsyncioTestCase):
         tree = gmbot.bot.tree
         with patch.object(gmbot, "ALLOWED_USERS", {1}):
             self.assertTrue(await tree.interaction_check(self.interaction(user_id=2, command="roll")))
+            self.assertTrue(await tree.interaction_check(self.interaction(user_id=2, command="check")))
             self.assertFalse(await tree.interaction_check(self.interaction(user_id=2, command="say")))
 
 

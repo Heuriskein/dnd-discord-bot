@@ -14,6 +14,7 @@ class Roll:
     expression: str     # what was typed, e.g. "2d20kh1+3"
     detail: str         # each die shown, e.g. "2d20kh1 (**20**, ~~13~~) + 3": max and min bold, dropped struck out
     total: int
+    crit: int = 0       # on a d20 roll: 1 = natural 20, 2 = natural 1 (on the die kept), 0 = neither
 
 
 class BadDice(ValueError):
@@ -34,7 +35,13 @@ def roll(expression: str) -> Roll:
     except d20.RollError as e:
         raise BadDice(f"I can't roll `{expression}`: {e}") from None
     detail = d20.MarkdownStringifier().stringify(result.expr.roll)
-    return Roll(expression, detail, result.total)
+    return Roll(expression, detail, result.total, int(result.crit))
+
+
+def check_expression(modifier: int, mode: str = "normal") -> str:
+    """The dice for an ability check: 1d20, or 2d20 keeping the higher (advantage) or lower (disadvantage)."""
+    die = {"advantage": "2d20kh1", "disadvantage": "2d20kl1"}.get(mode, "1d20")
+    return f"{die}{modifier:+d}" if modifier else die
 
 
 def roll_line(r: Roll, label: str = "") -> str:

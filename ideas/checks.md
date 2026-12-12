@@ -1,6 +1,6 @@
 # Checks: dice, D&D Beyond characters, and text that depends on a roll
 
-**Status:** **Building.** `/roll` and `/character` (with the D&D Beyond fetch) are built. `/check` is next. Back to the [ideas index](../ideas.md).
+**Status:** **Built:** `/roll`, `/character` (with the D&D Beyond fetch) and a quick `/check`. **Checks with a DC and success/failure text moved into [scenes](scenes.md)**: their engine is built, and scenes will create them. Back to the [ideas index](../ideas.md).
 
 The GM sets up an ability check for a player in advance: the skill, the DC, and what happens on a success and on a failure. The bot rolls it, or asks the player to, and posts the matching text. Each player's modifiers come from their D&D Beyond character.
 
@@ -83,7 +83,30 @@ This handles ordinary characters. Unusual features may come out wrong, which is 
 
 `data/characters.json`, keyed by player id: D&D Beyond id, character name, the computed values, overrides, and when it was last fetched. Rolls use computed values with overrides on top.
 
-## `/check`
+## `/check`: two features, split
+
+Building `/check new` showed it was two features:
+
+1. **"Roll my Perception without looking anything up."** Now `/check <skill> [player] [roll] [secret]`, for everyone. Players roll their own linked character, and the GM can name a player. `secret` follows the same rule as `/roll` (unset: secret for the GM, public for players), through one shared `post_roll()` in `bot.py`. The roll line uses the character's name: *"🎲 **Darret** · Perception: 1d20 (12) + 4 = **16**"*.
+2. **Checks with a DC and success/failure text.** These need a lot of setup (11 settings, more than a Discord form's 5 fields, and texts with line breaks, which slash command options can't hold). As a slash command that meant a two-step command-then-form. **The GM decided these belong in scenes,** written ahead of time, not typed at the table. `/check new/list/roll/cancel` were removed before release.
+
+**The engine for (2) is built and tested, and waiting for scenes:** `checks.py` (`CheckStore`, `resolve`, `player_message`, `gm_report`, `button_label`) and in `bot.py` `CheckButton` (a `DynamicItem`, `check:<id>`, so it survives restarts), `post_check_prompt`, `resolve_check`, `set_check_button` and `log_to_gm_channel`. What it does:
+- Modes: player rolls (a button), auto, secret (only the text is posted, nothing posted for a blank failure). DC hidden, shown after or shown before. Advantage and disadvantage.
+- Only the player or the GM can click. A double click rolls once. If a roll fails, the button comes back and the GM is told.
+- The result replies to the prompt if the bot has Read Message History (now in `invite_link.py`), else a plain message.
+- The GM gets everything by DM (roll, DC, result, natural 20/1, what was posted), copied to the log channel if set.
+- A natural 20 isn't an automatic success. The modifier is read at roll time.
+- **Button clicks don't go through `GMTree.interaction_check`.** discord.py sends slash commands to the tree and component clicks to the view store (`state.py`, `parse_interaction_create`), so players can click with no change.
+
+### The original plan for `/check new`, kept for the reasoning
+
+**Built** as `/check new` (a group, like `/schedule`, so `list`, `roll` and `cancel` fit beside it), in `checks.py` and `bot.py`, tested in `tests/test_checks.py`. Differences from the plan below:
+- **Button clicks don't go through `GMTree.interaction_check`.** discord.py sends slash commands to the tree and component clicks to the view store (`state.py`, `parse_interaction_create`), so players can click without any change.
+- The player-mode prompt @mentions the player, so they're notified. That's the only text the bot adds to the GM's prompt.
+- The result is a reply to the prompt if the bot has Read Message History (now in `invite_link.py`), else a plain message.
+- The roll line shows the dice as `/roll` does: *"🎲 **Thorin** · Perception: 1d20 (12) + 5 = **17**"*.
+- A check is removed from `data/checks.json` once it's rolled or cancelled. A click after that gets "already rolled or cancelled".
+- If a roll fails (e.g. the player's value was removed), the button comes back, and the GM is told to fix it and use `/check roll`.
 
 `/check player:<member> skill:<autocomplete> dc:<n> mode:<player|auto|secret> show_dc:<hidden|after|before> [roll:<normal|advantage|disadvantage>] [where:<channel|notes>] [channel]`
 

@@ -4,11 +4,11 @@ Back to the [README](../README.md).
 
 ## Who can use the bot
 
-The bot has no built-in idea of "the GM". It lets anyone who passes two checks use it. The one exception is `/roll`, which everyone can use: see [`/roll` is for everyone](#roll-is-for-everyone).
+The bot has no built-in idea of "the GM". It lets anyone who passes two checks use it. The exceptions are `/roll` and `/check`, which everyone can use: see [`/roll` and `/check` are for everyone](#roll-and-check-are-for-everyone).
 
 ### 1. The Manage Server permission (always on)
 
-Every command except `/roll` is registered with Discord as needing **Manage Server**. Discord hides the commands from everyone else, so the bot never even sees their attempts.
+Every command except `/roll` and `/check` is registered with Discord as needing **Manage Server**. Discord hides the commands from everyone else, so the bot never even sees their attempts.
 
 A server admin can change who sees the commands, by role, user or channel, under **Server Settings → Integrations → your bot**.
 
@@ -33,11 +33,11 @@ Both checks apply. A user needs to see the command, through Manage Server or an 
 
 Leave `ALLOWED_USER_IDS` empty to go back to "anyone with Manage Server".
 
-### `/roll` is for everyone
+### `/roll` and `/check` are for everyone
 
-`/roll` is registered with no required permission, and `ALLOWED_USER_IDS` doesn't block it. The same two checks decide **who counts as the GM** for it. Their rolls are secret by default, they can pick a `channel`, and the bot posts their public rolls as itself. Everyone else gets public-by-default rolls, posted as a reply to their command, in the channel they typed it in.
+`/roll` and `/check` are registered with no required permission, and `ALLOWED_USER_IDS` doesn't block them (they're in `PLAYER_COMMANDS` in `bot.py`). For `/check`, only the GM can pick a `player` to roll for. The same two checks decide **who counts as the GM** for it. Their rolls are secret by default, they can pick a `channel`, and the bot posts their public rolls as itself. Everyone else gets public-by-default rolls, posted as a reply to their command, in the channel they typed it in.
 
-If an Integrations override limits the whole bot (not one command) to certain roles, `/roll` is limited too. To open it up, go to **Server Settings → Integrations → your bot**, pick `/roll`, and allow @everyone.
+If an Integrations override limits the whole bot (not one command) to certain roles, `/roll` and `/check` are limited too. To open them up, go to **Server Settings → Integrations → your bot**, pick each one, and allow @everyone.
 
 ### Who gets the bot's DMs
 

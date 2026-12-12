@@ -2,7 +2,7 @@
 
 Status: **Planned**
 
-A smaller sibling of [NPC voices](npc-voices.md). The GM writes a situation and a few possible outcomes in advance. A player replies in plain language, Claude Haiku 5.5 decides which outcome the reply matches, and the bot posts the GM's text for that outcome. When an outcome needs the GM (damage, or a skill check until [checks](checks.md) are built), or the reply doesn't fit any outcome, the bot calls the GM in.
+A smaller sibling of [NPC voices](npc-voices.md). The GM writes a situation and a few possible outcomes in advance. A player replies in plain language, Claude Haiku 5.5 decides which outcome the reply matches, and the bot posts the GM's text for that outcome. When an outcome needs the GM (damage, say), or a roll (see [checks in scenes](#checks-in-scenes)), or the reply doesn't fit any outcome, the bot calls the GM in.
 
 Example: *"A courier shoves a small box into your hands and sprints off before you can say a word."* The player can open the box, which explodes and calls the GM to assign damage, or leave it alone.
 
@@ -38,6 +38,17 @@ It builds the parts NPC voices also needs: the Haiku client, `ANTHROPIC_API_KEY`
 5. **Default**: posted when the reply is unclear even after one follow-up, e.g. *"The box sits there, ticking faintly."* Optional.
 
 If the format turns out awkward, an alternative is to define scenes in a JSON or YAML file and run them with `/scene run name:<scene>`. That would also let the GM reuse scenes.
+
+## Checks in scenes
+
+Checks with a DC and text for success and failure live here, not in a slash command: they take too much setup to type at the table (see [checks](checks.md#check-two-features-split)). **Their engine is built** (`checks.py`, and `CheckButton`, `post_check_prompt` and `resolve_check` in `bot.py`). Scenes only need a way to write them and to start them.
+
+A check in a scene has: the player, the skill, the DC, the mode (player rolls with a button, auto, or secret), DC visibility (hidden, after, before), advantage or disadvantage, where (channel or notes thread), an optional prompt, the success text and the failure text. Two ways to use them:
+
+- **An outcome that needs a roll:** `open | check: investigation 14`, with success and failure texts in place of one text. The player says what they do, Haiku picks the outcome, then the check decides what's posted.
+- **A scene that is just a check:** e.g. a secret Perception check as the party enters a room, no reply needed.
+
+Too many settings for a 5-field Discord form, so this pushes towards scenes written in a file (YAML or JSON) and run with `/scene run`, rather than written in a form. Decide that when designing scenes.
 
 ## Where it runs
 
@@ -99,7 +110,6 @@ Put a button for each outcome under the intro (e.g. **Open it**, **Leave it**), 
 
 - **Branching:** an outcome can lead into another scene, giving a small branching story.
 - **Group scenes**, and timeouts (*"if nobody answers in 10 minutes, post X"*).
-- **Outcomes with a check:** an outcome can call a [check](checks.md) instead of alerting the GM, e.g. `open | check: investigation 14`, with success and failure texts in place of one text. Checks are built first.
 - **Graduating to an NPC:** an outcome hands the thread over to an [NPC voice](npc-voices.md) (*"the courier comes back, and you can talk to them"*).
 
 ## Depends on

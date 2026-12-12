@@ -24,6 +24,7 @@ PERMISSIONS = discord.Permissions(
     send_messages_in_threads=True,
     embed_links=True,
     attach_files=True,
+    read_message_history=True,   # so a check's result can reply to its prompt
     mention_everyone=True,
     # /whisper: each player's private notes thread
     create_private_threads=True,

@@ -1,6 +1,6 @@
 """A Discord bot that posts the GM's messages, right away or at a scheduled time.
 
-Slash commands (all but /roll are hidden from everyone without Manage Server, unless you change
+Slash commands (all but /roll and /check are hidden from everyone without Manage Server, unless you change
 that in Server Settings > Integrations):
   /say [channel] [attachment]                post now
   /whisper <player> [attachment]             a secret note to one player, now or later
@@ -11,6 +11,8 @@ that in Server Settings > Integrations):
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
                                             default, players' rolls are public by default
   /character link|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
+  /check <skill> [player] [roll] [secret]   roll a skill or save with a character's modifier. For everyone,
+                                            with the same secret rule as /roll
 """
 import io
 import json
@@ -29,6 +31,7 @@ from discord.ext import tasks
 from dotenv import load_dotenv
 
 import character as chars
+import checks
 from dice import BadDice, roll as roll_dice, roll_line
 from timeparse import parse_when
 
@@ -347,6 +350,53 @@ class WhisperModal(discord.ui.Modal):
         await report_privately(interaction, report)
 
 
+class CheckButton(discord.ui.DynamicItem[discord.ui.Button], template=r"check:(?P<id>\d+)"):
+    """The roll button under a player-rolled check. Its custom_id holds the check number, so it keeps working
+    after the bot restarts."""
+
+    def __init__(self, check_id: int, label: str = "🎲 Roll", disabled: bool = False):
+        super().__init__(discord.ui.Button(label=label, style=discord.ButtonStyle.primary,
+                                           custom_id=f"check:{check_id}", disabled=disabled))
+        self.check_id = check_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match):
+        return cls(int(match["id"]), item.label or "🎲 Roll")
+
+    async def callback(self, interaction: discord.Interaction):
+        bot: GMBot = interaction.client
+        item = bot.checks.get(self.check_id)
+        if item is None or self.check_id in bot.rolling:
+            await interaction.response.send_message("This check has already been rolled or was cancelled.",
+                                                    ephemeral=True)
+            return
+        if interaction.user.id != item["player_id"] and not is_gm(interaction):
+            await interaction.response.send_message(f"This roll is for <@{item['player_id']}>.", ephemeral=True,
+                                                    allowed_mentions=discord.AllowedMentions.none())
+            return
+        bot.rolling.add(self.check_id)
+        try:
+            await interaction.response.edit_message(view=check_view(self.check_id, "🎲 Rolled", disabled=True))
+            report = await bot.resolve_check(item, interaction.channel)
+        except (CheckFailed, discord.HTTPException) as e:
+            reason = e.text if isinstance(e, discord.HTTPException) else str(e)
+            await bot.tell_gm(item, f"Check **#{self.check_id}** couldn't be rolled: {reason}\n"
+                                    f"Fix it, then use `/check roll {self.check_id}`, or `/check cancel {self.check_id}`.")
+            await interaction.followup.send("Something went wrong with this roll. The GM has been told.",
+                                            ephemeral=True)
+            await bot.set_check_button(item, button_label=checks.button_label(item))
+            return
+        finally:
+            bot.rolling.discard(self.check_id)
+        await bot.tell_gm(item, report)
+
+
+def check_view(check_id: int, label: str, disabled: bool = False) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(CheckButton(check_id, label, disabled))
+    return view
+
+
 async def report_privately(interaction: discord.Interaction, text: str):
     """Send a confirmation to the GM by DM, to keep the channel clear.
 
@@ -380,7 +430,7 @@ class RetryView(discord.ui.View):
 
 # ---------------------------------------------------------------- the bot
 
-PLAYER_COMMANDS = {"roll"}     # commands everyone may use. The rest are the GM's.
+PLAYER_COMMANDS = {"roll", "check"}     # commands everyone may use. The rest are the GM's.
 
 
 class GMTree(app_commands.CommandTree):
@@ -401,6 +451,10 @@ class GMTree(app_commands.CommandTree):
             await interaction.followup.send(text, ephemeral=True)
         else:
             await interaction.response.send_message(text, ephemeral=True)
+
+
+class CheckFailed(Exception):
+    """A check couldn't be rolled or posted. The message says why, for the GM."""
 
 
 class WhisperFailed(Exception):
@@ -433,9 +487,12 @@ class GMBot(discord.Client):
         self.store = Store(DATA / "schedule.json")
         self.note_threads = NoteThreads(DATA / "note-threads.json")
         self.characters = chars.Characters(DATA / "characters.json")
+        self.checks = checks.CheckStore(DATA / "checks.json")
         self.sending: set[int] = set()
+        self.rolling: set[int] = set()          # checks being rolled right now, so a double click rolls once
 
     async def setup_hook(self):
+        self.add_dynamic_items(CheckButton)
         if GUILD_ID:
             guild = discord.Object(GUILD_ID)
             self.tree.copy_global_to(guild=guild)
@@ -603,6 +660,78 @@ class GMBot(discord.Client):
             return f"It wasn't copied to the log channel <#{GM_LOG_CHANNEL_ID}> ({e.text or e})."
         return None
 
+    # ------------------------------------------------------------ checks
+
+    async def post_check_prompt(self, player: discord.Member, item: dict, dest) -> str:
+        """Post a player-rolled check: the prompt, @mentioning the player, with the roll button."""
+        item = self.checks.add(item)
+        prompt = item["prompt"] or f"Make a {chars.STATS[item['skill']]} check."
+        try:
+            msg = await dest.send(f"{player.mention} {prompt}", view=check_view(item["id"], checks.button_label(item)),
+                                  allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[player]))
+        except discord.HTTPException:
+            self.checks.remove(item["id"])
+            raise
+        item.update(channel_id=dest.id, message_id=msg.id)
+        self.checks.save()
+        return (f"Check **#{item['id']}** for {player.mention}, {checks.describe(item)}: waiting for them to roll. "
+                f"{msg.jump_url}\nI'll DM you the result. `/check roll {item['id']}` rolls it for them.")
+
+    async def resolve_check(self, item: dict, dest) -> str:
+        """Roll a check, post the result for players, log it, and return the GM's report.
+
+        Raises CheckFailed if the player has no value for the skill or left the server."""
+        guild = self.get_guild(item["guild_id"])
+        try:
+            member = guild and (guild.get_member(item["player_id"]) or await guild.fetch_member(item["player_id"]))
+        except discord.NotFound:
+            member = None
+        if not member:
+            raise CheckFailed(f"<@{item['player_id']}> isn't in the server any more")
+        entry = self.characters.get(guild.id, member.id)
+        modifier = chars.value_of(entry, item["skill"]) if entry else None
+        if modifier is None:
+            raise CheckFailed(f"{member.display_name} has no {chars.STATS[item['skill']]} value. "
+                              f"Use `/character link` or `/character set`")
+        result = checks.resolve(item, modifier, member.display_name)
+        content = checks.player_message(item, result)
+        msg = None
+        if content:
+            # A reply to the prompt, if the bot may (replying needs Read Message History). Else a plain message.
+            can_reply = item.get("message_id") and getattr(dest, "guild", None) and \
+                dest.permissions_for(dest.guild.me).read_message_history
+            reply_to = (discord.MessageReference(message_id=item["message_id"], channel_id=item["channel_id"],
+                                                 fail_if_not_exists=False) if can_reply else None)
+            msg = await dest.send(content, reference=reply_to, allowed_mentions=discord.AllowedMentions.none())
+        if item.get("id"):
+            self.checks.remove(item["id"])
+        log.info("Check for %s: %s rolled %d", member, item["skill"], result.roll.total)
+        report = checks.gm_report(item, result, member.display_name, msg.jump_url if msg else None)
+        if problem := await self.log_to_gm_channel(report):
+            report += f"\n⚠ {problem}"
+        return report
+
+    async def set_check_button(self, item: dict, button_label: str | None = None, remove: bool = False):
+        """Change or remove the roll button under a check's prompt. Problems are ignored: it's cosmetic."""
+        try:
+            channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
+            view = None if remove else check_view(item["id"], button_label or "🎲 Rolled", disabled=button_label is None)
+            await channel.get_partial_message(item["message_id"]).edit(view=view)
+        except (discord.HTTPException, KeyError):
+            pass
+
+    async def log_to_gm_channel(self, text: str) -> str | None:
+        """Copy a report to the GM log channel, if one is set. Returns a problem for the GM, or None."""
+        if not GM_LOG_CHANNEL_ID:
+            return None
+        try:
+            channel = self.get_channel(GM_LOG_CHANNEL_ID) or await self.fetch_channel(GM_LOG_CHANNEL_ID)
+            await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as e:
+            log.warning("Couldn't copy to the GM log channel: %s", e)
+            return f"It wasn't copied to the log channel <#{GM_LOG_CHANNEL_ID}> ({e.text or e})."
+        return None
+
 
 bot = GMBot()
 gm_only = discord.Permissions(manage_guild=True)
@@ -633,28 +762,11 @@ async def whisper(interaction: discord.Interaction, player: discord.Member,
     await interaction.response.send_modal(WhisperModal(player, interaction.channel, attachment))
 
 
-@bot.tree.command(name="roll", description="Roll dice")
-@app_commands.describe(dice="e.g. 1d20+5 · 2d20kh1+3 (advantage) · 2d20kl1 (disadvantage) · 8d6",
-                       label="What it's for, shown with the roll, e.g. Stealth",
-                       secret="True: only you see the roll. Default: secret for the GM, public for players",
-                       channel="GM only: where to post it (default: this channel)")
-@app_commands.guild_only()
-async def roll(interaction: discord.Interaction, dice: app_commands.Range[str, 1, 200],
-               label: app_commands.Range[str, 1, 100] | None = None, secret: bool | None = None,
-               channel: Channel | None = None):
-    """Everyone can roll. The GM's rolls are secret unless secret:False, because a leaked roll can't be
-    taken back. Players' rolls are public unless secret:True, and are posted as a reply to their own
-    command, so Discord shows who rolled and a player can't post text that looks like the GM's."""
-    gm = is_gm(interaction)
-    if channel and not gm:
-        await interaction.response.send_message(
-            "Your rolls go in the channel you type `/roll` in. Leave out `channel`.", ephemeral=True)
-        return
-    try:
-        line = roll_line(roll_dice(dice), label or "")
-    except BadDice as e:
-        await interaction.response.send_message(str(e), ephemeral=True)
-        return
+async def post_roll(interaction: discord.Interaction, line: str, gm: bool, secret: bool | None,
+                    channel=None):
+    """Show a roll, for /roll and /check. Unset, secret is True for the GM and False for players: a leaked
+    GM roll can't be taken back. A player's public roll is a reply to their own command, so Discord shows
+    who rolled and a player can't post text that looks like the GM's. The GM's is posted as the bot."""
     if secret is None:
         secret = gm
     if not gm:
@@ -683,6 +795,31 @@ async def roll(interaction: discord.Interaction, dice: app_commands.Range[str, 1
             await interaction.delete_original_response()      # the roll itself is the confirmation
         except discord.HTTPException:
             pass
+
+
+@bot.tree.command(name="roll", description="Roll dice")
+@app_commands.describe(dice="e.g. 1d20+5 · 2d20kh1+3 (advantage) · 2d20kl1 (disadvantage) · 8d6",
+                       label="What it's for, shown with the roll, e.g. Stealth",
+                       secret="True: only you see the roll. Default: secret for the GM, public for players",
+                       channel="GM only: where to post it (default: this channel)")
+@app_commands.guild_only()
+async def roll(interaction: discord.Interaction, dice: app_commands.Range[str, 1, 200],
+               label: app_commands.Range[str, 1, 100] | None = None, secret: bool | None = None,
+               channel: Channel | None = None):
+    """Everyone can roll. The GM's rolls are secret unless secret:False, because a leaked roll can't be
+    taken back. Players' rolls are public unless secret:True, and are posted as a reply to their own
+    command, so Discord shows who rolled and a player can't post text that looks like the GM's."""
+    gm = is_gm(interaction)
+    if channel and not gm:
+        await interaction.response.send_message(
+            "Your rolls go in the channel you type `/roll` in. Leave out `channel`.", ephemeral=True)
+        return
+    try:
+        line = roll_line(roll_dice(dice), label or "")
+    except BadDice as e:
+        await interaction.response.send_message(str(e), ephemeral=True)
+        return
+    await post_roll(interaction, line, gm, secret, channel)
 
 
 schedule = app_commands.Group(name="schedule", description="Schedule messages, and see or change them",
@@ -895,6 +1032,44 @@ async def character_unlink(interaction: discord.Interaction, player: discord.Mem
     text = (f"Forgot {player.display_name}'s character ({entry['name']})." if entry
             else f"{player.mention} had no character.")
     await interaction.response.send_message(text, ephemeral=True)
+
+
+# ---------------------------------------------------------------- /check
+
+@bot.tree.command(name="check", description="Roll a skill, ability check or save with your character's modifier")
+@app_commands.describe(skill="e.g. Perception, Wisdom save, Initiative",
+                       player="GM only: whose character to roll for (default: yours)",
+                       roll="Advantage or disadvantage (default: normal)",
+                       secret="True: only you see the roll. Default: secret for the GM, public for players")
+@app_commands.autocomplete(skill=stat_autocomplete)
+@app_commands.choices(roll=[app_commands.Choice(name="Normal", value="normal"),
+                            app_commands.Choice(name="Advantage", value="advantage"),
+                            app_commands.Choice(name="Disadvantage", value="disadvantage")])
+@app_commands.guild_only()
+async def quick_check(interaction: discord.Interaction, skill: str, player: discord.Member | None = None,
+                      roll: str = "normal", secret: bool | None = None):
+    """Everyone can check. Players roll their own linked character. The GM can roll for any player."""
+    def no(text: str):
+        return interaction.response.send_message(text, ephemeral=True)
+
+    gm = is_gm(interaction)
+    if player and player.id != interaction.user.id and not gm:
+        return await no("You can only roll for your own character. Leave out `player`.")
+    who = player or interaction.user
+    key = stat_key(skill)
+    if key is None:
+        return await no(f"I don't know `{skill}`. Pick a skill, ability, save or Initiative from the list.")
+    entry = bot.characters.get(interaction.guild_id, who.id)
+    modifier = chars.value_of(entry, key) if entry else None
+    if modifier is None:
+        if who.id == interaction.user.id and gm:
+            return await no("You don't have a character. Pick a `player` to roll for.")
+        if who.id == interaction.user.id:
+            return await no("You don't have a character yet. Ask the GM to link it with `/character link`.")
+        return await no(f"{who.mention} has no {chars.STATS[key]} value yet. "
+                        f"Use `/character link`, or `/character set` to type it in.")
+    line = checks.quick_line(entry["name"], key, modifier, roll)      # the character's name, e.g. Darret
+    await post_roll(interaction, line, gm, secret)
 
 
 if __name__ == "__main__":

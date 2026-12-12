@@ -17,6 +17,7 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/character set <player> <stat> <value>` | Sets one modifier by hand, e.g. `perception +7`. It wins over D&D Beyond. `clear` removes it. |
 | `/character refresh [player]` | Reads characters from D&D Beyond again, e.g. after a level-up. Without a player, everyone. |
 | `/character unlink <player>` | Forgets a player's character. |
+| `/check <skill> [player] [roll] [secret]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. See [Checks](#checks). |
 | `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
 
 If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
@@ -25,7 +26,7 @@ You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`
 
 ## Rolling dice
 
-**Everyone can use `/roll`**, players included. It's the only command they see.
+**Everyone can use `/roll`**, players included. It and `/check` are the only commands they see.
 
 `/roll 1d20+5` rolls with each die shown: *🎲 1d20 (14) + 5 = **19***. Add a `label` to say what it's for: *🎲 **Stealth**: 1d20 (14) + 5 = **19***. A label never pings anyone, even if it contains `@everyone`.
 
@@ -43,9 +44,22 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 - **Dice:** `1d20+5`, `8d6`, `2d20kh1+3` (advantage: keep the highest), `2d20kl1` (disadvantage: keep the lowest), `4d6kh3`, `1d8+1d6+3`. A 20 or a 1 on a die is shown in bold, and dice that were dropped are crossed out. Up to 1000 dice in one roll.
 - **`channel`** (GM only, with `secret:False`): post the roll somewhere else. The bot then DMs you the roll too, since you won't see it where you are. If you pick a channel but leave the roll secret, nothing is posted, and the reply says so. Players' rolls always go in the channel they type in.
 
+## Checks
+
+`/check Perception` rolls a d20 with the character's modifier, so nobody has to look it up: *🎲 **Darret** · Perception: 1d20 (12) + 4 = **16**.* It works for every skill, ability check and saving throw, and for Initiative. Start typing to pick one.
+
+**Everyone can use it.** Players roll for their own character, which you link first: see [Characters](#characters). You can roll for any player with `player:@Thorin`.
+
+- **`secret`** works exactly as in `/roll`. Unset, your checks are secret (only you see them) and players' checks are public. Players' public checks are a reply to their command, so Discord shows who rolled. Yours are posted as the bot.
+- **`roll`:** advantage or disadvantage. Both dice are shown, with the dropped one crossed out.
+
+A natural 20 or 1 shows in bold. The roll uses the character's current value, including anything set by hand.
+
+Checks with a DC and text that depends on the result (*"on a success, post this"*) are planned as part of [scenes](ideas/scenes.md).
+
 ## Characters
 
-The bot keeps each player's modifiers (ability checks, saves, skills and initiative) so that checks can use them. Only you can use `/character`, and its replies are visible only to you.
+The bot keeps each player's modifiers (ability checks, saves, skills and initiative) so that `/check` can use them. Only you can use `/character`, and its replies are visible only to you.
 
 **Link each player once:** `/character link player:@Thorin url:https://www.dndbeyond.com/characters/12345678`. Copy the link from the character's page on D&D Beyond. The bot reads the sheet and shows you a table of what it worked out: P marks proficiency, E expertise, ½ half proficiency (Jack of All Trades). **Check it against the sheet.** It adds up race, class, background, feats and equipped (and attuned) magic items. Unusual features may come out wrong, and it doesn't read manual adjustments made on D&D Beyond (it warns you if the sheet has any).
 
@@ -97,13 +111,13 @@ Notes are up to 2000 characters, plus one optional file.
 
 ## Who can use it
 
-Only people with **Manage Server** permission can see the commands, except `/roll`, which everyone can use. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
+Only people with **Manage Server** permission can see the commands, except `/roll` and `/check`, which everyone can use. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
 
 ## One-time setup
 
 1. Go to https://discord.com/developers/applications and choose **New Application**. Give it the name players should see.
 2. Under **Bot**, click **Reset Token**, then copy the token. You can also set the avatar here.
-3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Mention Everyone. (The thread permissions are for whispers. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
+3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Read Message History, Mention Everyone. (The thread permissions are for whispers. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
 4. Double-click `install-service.bat` and accept the admin prompt. The first time, it opens `.env` in Notepad. Paste the token, and set `GUILD_ID` to your server's ID: turn on Developer Mode, right-click the server icon and choose Copy Server ID. Check `TIMEZONE` too. Save the file.
 5. Double-click `install-service.bat` again. It installs everything and starts the service, which takes a minute or two the first time:
    - an all-users Python 3.12, through winget. Services can't use the Microsoft Store Python.
