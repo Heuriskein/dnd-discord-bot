@@ -16,7 +16,7 @@ If you leave out the channel, the message goes to the channel you typed the comm
 
 You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`, `tonight 9pm`, `7pm` (the next 7pm), `12/14 7:30pm`, `dec 14 7pm`, `2026-12-14 19:30`, `in 2h 30m` or `+90m`. Times use the `TIMEZONE` from `.env`. After you schedule, the bot replies with a Discord timestamp, which shows in your own local time so you can check it.
 
-Only people with **Manage Server** permission can see the commands. You can change that under Server Settings → Integrations → your bot. For a strict list, set `ALLOWED_USER_IDS` in `.env`.
+Only people with **Manage Server** permission can see the commands. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
 
 ## One-time setup
 
@@ -55,3 +55,7 @@ Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always pos
 If a message can't be sent, for example because its channel was deleted or the bot lost permission, the bot DMs you. The message stays in `/scheduled list` with a warning. Fix the problem, then use `/scheduled edit` to send it again.
 
 To run it all the time without your PC, any small always-on host that runs Python works, such as a Raspberry Pi or a cheap VPS. Copy the folder over, including `.env` and `data\`.
+
+## Development
+
+For running the tests and trying changes, see [docs/development.md](docs/development.md).

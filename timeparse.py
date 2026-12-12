@@ -98,7 +98,7 @@ def parse_when(text: str, tz: tzinfo, now: datetime | None = None) -> datetime:
         roll = "day"
 
     if not rest:
-        raise ValueError(f"Add a time of day, e.g. `{first} 7pm`.")
+        raise ValueError(f"Add a time of day, e.g. `{s} 7pm`.")
     hour, minute = parse_clock(rest)
 
     def build(d: date) -> datetime:
