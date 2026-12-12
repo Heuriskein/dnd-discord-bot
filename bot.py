@@ -3,11 +3,11 @@
 Slash commands (hidden from everyone without Manage Server, unless you change that in
 Server Settings > Integrations):
   /say [channel] [attachment]                post now
-  /schedule [channel] [attachment]           post later
   /whisper <player> [channel] [attachment]   a secret note to one player, now or later
-  /scheduled list                            what's waiting to go out
-  /scheduled edit <number> [channel] [attachment]
-  /scheduled cancel <number>
+  /schedule new [channel] [attachment]       post later
+  /schedule list                             what's waiting to go out
+  /schedule edit <number> [channel] [attachment]
+  /schedule cancel <number>
 """
 import io
 import json
@@ -199,7 +199,7 @@ class SayModal(discord.ui.Modal):
         self.add_item(self.text)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.response.defer()          # closes the form without posting anything
         files = [await self.attachment.to_file()] if self.attachment else []
         try:
             msg = await self.channel.send(self.text.value or None, files=files)
@@ -208,7 +208,7 @@ class SayModal(discord.ui.Modal):
                 f"Couldn't post in {self.channel.mention}: {e.text or e}\nYour text:\n```\n{self.text.value}\n```",
                 ephemeral=True)
             return
-        await interaction.followup.send(f"Posted: {msg.jump_url}", ephemeral=True)
+        await report_privately(interaction, f"Posted: {msg.jump_url}")
 
 
 class ScheduleModal(discord.ui.Modal):
@@ -247,7 +247,7 @@ class ScheduleModal(discord.ui.Modal):
                     ephemeral=True)
                 return
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.response.defer()          # closes the form without posting anything
         new_files = [await keep_attachment(self.attachment)] if self.attachment else None
 
         if item is None:
@@ -272,8 +272,7 @@ class ScheduleModal(discord.ui.Modal):
 
         extra = f" with {len(item['files'])} file(s)" if item["files"] else ""
         where = target_of(item) if item.get("kind") == "whisper" else f"in <#{self.channel_id}>"
-        await interaction.followup.send(
-            f"{verb} **#{item['id']}** for {stamp(send_at)}, {where}{extra}.", ephemeral=True)
+        await report_privately(interaction, f"{verb} **#{item['id']}** for {stamp(send_at)}, {where}{extra}.")
 
 
 class WhisperModal(discord.ui.Modal):
@@ -309,17 +308,16 @@ class WhisperModal(discord.ui.Modal):
             except ValueError as e:
                 await interaction.response.send_message(str(e), view=RetryView(self.again), ephemeral=True)
                 return
-            await interaction.response.defer(ephemeral=True, thinking=True)
+            await interaction.response.defer()      # closes the form without posting anything
             if self.attachment:
                 item["files"] = [await keep_attachment(self.attachment)]
             item["send_at"] = send_at.isoformat(timespec="seconds")
             bot.store.add(item)
-            await interaction.followup.send(
-                f"Scheduled **#{item['id']}** for {stamp(send_at)}, {target_of(item)}. "
-                f"I'll DM you how it was delivered.", ephemeral=True)
+            await report_privately(interaction, f"Scheduled **#{item['id']}** for {stamp(send_at)}, "
+                                                f"{target_of(item)}. I'll DM you how it was delivered.")
             return
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        await interaction.response.defer()          # closes the form without posting anything
         blobs = [(self.attachment.filename, await self.attachment.read())] if self.attachment else []
         try:
             report = await bot.send_whisper(item, blobs)
@@ -329,7 +327,28 @@ class WhisperModal(discord.ui.Modal):
                 f"Couldn't whisper to {self.player.mention}: {reason}\nYour text:\n```\n{self.text.value}\n```",
                 ephemeral=True)
             return
-        await interaction.followup.send(report, ephemeral=True)
+        await report_privately(interaction, report)
+
+
+async def report_privately(interaction: discord.Interaction, text: str):
+    """Send a confirmation to the GM by DM, to keep the channel clear.
+
+    If their DMs are closed, it falls back to an only-you-can-see reply. A form (modal) closes
+    silently. A plain slash command has to answer something, so it shows "thinking…" for a
+    moment, which is then deleted."""
+    command = interaction.type is discord.InteractionType.application_command
+    if not interaction.response.is_done():
+        await interaction.response.defer(ephemeral=True)
+    try:
+        await interaction.user.send(text)
+    except discord.HTTPException:
+        await interaction.followup.send(text, ephemeral=True)
+        return
+    if command:
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
 
 
 class RetryView(discord.ui.View):
@@ -451,15 +470,15 @@ class GMBot(discord.Client):
             self.sending.discard(number)
 
     async def hold_back(self, item: dict, reason: str):
-        """Keep the message unsent and flagged in /scheduled list until the GM edits or cancels it."""
+        """Keep the message unsent and flagged in /schedule list until the GM edits or cancels it."""
         number = item["id"]
         log.warning("#%d not sent: %s", number, reason)
         item["error"] = reason
         self.store.save()
         await self.tell_gm(item, f"Scheduled message **#{number}** ({target_of(item)}) "
                                  f"was not sent ({reason}): {preview(item['content'], 80)}\n"
-                                 f"Pick a new time with `/scheduled edit {number}`, "
-                                 f"or delete it with `/scheduled cancel {number}`.")
+                                 f"Pick a new time with `/schedule edit {number}`, "
+                                 f"or delete it with `/schedule cancel {number}`.")
 
     async def tell_gm(self, item: dict, text: str):
         try:
@@ -494,8 +513,8 @@ class GMBot(discord.Client):
             how = f"their DMs are closed, so I posted it in their private thread {thread.mention}"
 
         log.info("Whispered to %s (%s)", member, how)
-        await self.log_whisper(member, how, content, blobs)
-        return f"{member.mention}: {how}."
+        problem = await self.log_whisper(member, how, content, blobs)
+        return f"{member.mention}: {how}." + (f"\n⚠ {problem}" if problem else "")
 
     async def notes_thread(self, guild: discord.Guild, member: discord.Member, item: dict) -> discord.Thread:
         """The player's private notes thread, created on first use. Only they, the GM and the bot are in it.
@@ -548,16 +567,22 @@ class GMBot(discord.Client):
             pass
         return thread
 
-    async def log_whisper(self, member: discord.Member, how: str, content: str, blobs):
-        """Copy the note to the GM log channel, if one is set."""
+    async def log_whisper(self, member: discord.Member, how: str, content: str, blobs) -> str | None:
+        """Copy the note to the GM log channel, if one is set. Returns a problem for the GM, or None."""
         if not GM_LOG_CHANNEL_ID:
-            return
+            return None
         try:
             channel = self.get_channel(GM_LOG_CHANNEL_ID) or await self.fetch_channel(GM_LOG_CHANNEL_ID)
             await send_note(channel, f"🤫 **To {member.display_name}** ({how})", content, blobs,
                             mentions=discord.AllowedMentions.none())
         except discord.HTTPException as e:
             log.warning("Couldn't copy a whisper to the GM log channel: %s", e)
+            if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                return (f"It wasn't copied to the log channel <#{GM_LOG_CHANNEL_ID}>: I can't see or post "
+                        f"there. In that channel's settings → Permissions, allow me View Channel, "
+                        f"Send Messages and Attach Files.")
+            return f"It wasn't copied to the log channel <#{GM_LOG_CHANNEL_ID}> ({e.text or e})."
+        return None
 
 
 bot = GMBot()
@@ -577,19 +602,6 @@ async def say(interaction: discord.Interaction, channel: Channel | None = None,
     await interaction.response.send_modal(SayModal(target, attachment))
 
 
-@bot.tree.command(name="schedule", description="Schedule a message for the bot to post later")
-@app_commands.describe(channel="Where to post (default: this channel)", attachment="A file or image to include")
-@app_commands.default_permissions(manage_guild=True)
-@app_commands.guild_only()
-async def schedule(interaction: discord.Interaction, channel: Channel | None = None,
-                   attachment: discord.Attachment | None = None):
-    target = channel or interaction.channel
-    if problem := cannot_post(target, attachment):
-        await interaction.response.send_message(problem, ephemeral=True)
-        return
-    await interaction.response.send_modal(ScheduleModal(target.id, attachment, body_required=attachment is None))
-
-
 @bot.tree.command(name="whisper", description="Send one player a secret note, now or later")
 @app_commands.describe(
     player="Who gets the note",
@@ -605,9 +617,20 @@ async def whisper(interaction: discord.Interaction, player: discord.Member, chan
     await interaction.response.send_modal(WhisperModal(player, channel or interaction.channel, attachment))
 
 
-scheduled = app_commands.Group(name="scheduled", description="See and change scheduled messages",
-                               default_permissions=gm_only, guild_only=True)
-bot.tree.add_command(scheduled)
+schedule = app_commands.Group(name="schedule", description="Schedule messages, and see or change them",
+                              default_permissions=gm_only, guild_only=True)
+bot.tree.add_command(schedule)
+
+
+@schedule.command(name="new", description="Schedule a message for the bot to post later")
+@app_commands.describe(channel="Where to post (default: this channel)", attachment="A file or image to include")
+async def schedule_new(interaction: discord.Interaction, channel: Channel | None = None,
+                       attachment: discord.Attachment | None = None):
+    target = channel or interaction.channel
+    if problem := cannot_post(target, attachment):
+        await interaction.response.send_message(problem, ephemeral=True)
+        return
+    await interaction.response.send_modal(ScheduleModal(target.id, attachment, body_required=attachment is None))
 
 
 async def number_autocomplete(interaction: discord.Interaction, current: str):
@@ -622,8 +645,8 @@ async def number_autocomplete(interaction: discord.Interaction, current: str):
     return choices[:25]
 
 
-@scheduled.command(name="list", description="Show the messages waiting to be sent")
-async def scheduled_list(interaction: discord.Interaction):
+@schedule.command(name="list", description="Show the messages waiting to be sent")
+async def schedule_list(interaction: discord.Interaction):
     items = bot.store.pending()
     if not items:
         await interaction.response.send_message("Nothing scheduled.", ephemeral=True)
@@ -641,12 +664,12 @@ async def scheduled_list(interaction: discord.Interaction):
     await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
 
-@scheduled.command(name="edit", description="Change the time, text, channel or file of a scheduled message")
+@schedule.command(name="edit", description="Change the time, text, channel or file of a scheduled message")
 @app_commands.describe(number="Which message",
                        channel="Move it to another channel (for a whisper: where its private thread goes)",
                        attachment="Replace its file with this one")
 @app_commands.autocomplete(number=number_autocomplete)
-async def scheduled_edit(interaction: discord.Interaction, number: int, channel: Channel | None = None,
+async def schedule_edit(interaction: discord.Interaction, number: int, channel: Channel | None = None,
                          attachment: discord.Attachment | None = None):
     item = bot.store.get(number)
     if item is None:
@@ -662,10 +685,10 @@ async def scheduled_edit(interaction: discord.Interaction, number: int, channel:
         body_required=not (attachment or item.get("files"))))
 
 
-@scheduled.command(name="cancel", description="Delete a scheduled message without sending it")
+@schedule.command(name="cancel", description="Delete a scheduled message without sending it")
 @app_commands.describe(number="Which message")
 @app_commands.autocomplete(number=number_autocomplete)
-async def scheduled_cancel(interaction: discord.Interaction, number: int):
+async def schedule_cancel(interaction: discord.Interaction, number: int):
     if number in bot.sending:
         await interaction.response.send_message(f"#{number} is being sent right now.", ephemeral=True)
         return
@@ -673,8 +696,7 @@ async def scheduled_cancel(interaction: discord.Interaction, number: int):
     if item is None:
         await interaction.response.send_message(f"There's no scheduled message #{number}.", ephemeral=True)
         return
-    await interaction.response.send_message(
-        f"Cancelled #{number}. Its text was:\n```\n{item['content'][:1800]}\n```", ephemeral=True)
+    await report_privately(interaction, f"Cancelled #{number}. Its text was:\n```\n{item['content'][:1800]}\n```")
 
 
 if __name__ == "__main__":

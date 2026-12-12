@@ -11,7 +11,7 @@ What's decided:
 
 ## Phase 1: built
 
-`/whisper <player> [channel] [attachment]` opens a form with the message (up to 2000 characters) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule` does, with `"kind": "whisper"` and `"target_id"`.
+`/whisper <player> [channel] [attachment]` opens a form with the message (up to 2000 characters) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule new` does, with `"kind": "whisper"` and `"target_id"`.
 
 Delivery (`GMBot.send_whisper`):
 1. **DM** the player the message exactly as written, with no header. (A header was tried and dropped as clunky.)
@@ -20,7 +20,7 @@ Delivery (`GMBot.send_whisper`):
    - Creating a private thread posts nothing in the parent channel, so nobody else sees a trace. Anyone with Manage Threads can still see private threads.
    - The player → thread map is in `data/note-threads.json`, so later notes reuse the thread. An archived thread is unarchived. A deleted thread is replaced.
    - It fails with a reason the GM can act on if: `channel` isn't a text channel, the player can't see `channel`, or the bot lacks Create Private Threads or Manage Threads.
-3. **Report** to the GM: privately for a send-now whisper, or by DM for a scheduled one. A scheduled whisper that can't be delivered is held back and flagged in `/scheduled list`, like any failed scheduled message. Discord hiccups are retried.
+3. **Report** to the GM by DM, so nothing is left in the channel where they typed the command: the form closes silently (`defer()` on a modal submit is a deferred update). Problems they need to act on (a bad time, an undeliverable note) stay as only-you-can-see replies, as does the report if the GM's own DMs are closed. A scheduled whisper that can't be delivered is held back and flagged in `/schedule list`, like any failed scheduled message. Discord hiccups are retried.
 4. **Log:** if `GM_LOG_CHANNEL_ID` is set, the note is copied there with how it was delivered. Mentions are suppressed in the copy.
 
 Not needed after all: the Reveal button, `data/whispers.json`, `DynamicItem`, and the `GMTree.interaction_check` change. There are no player-facing buttons in phase 1.

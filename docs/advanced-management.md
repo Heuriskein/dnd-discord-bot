@@ -12,7 +12,7 @@ Every command is registered with Discord as needing **Manage Server**. Discord h
 
 A server admin can change who sees the commands, by role, user or channel, under **Server Settings → Integrations → your bot**.
 
-Without `ALLOWED_USER_IDS`, **everyone with Manage Server counts as the GM.** That includes co-admins and moderators. They all share one queue: `/scheduled list` shows every scheduled message, whoever created it, and any of them can edit or cancel it.
+Without `ALLOWED_USER_IDS`, **everyone with Manage Server counts as the GM.** That includes co-admins and moderators. They all share one queue: `/schedule list` shows every scheduled message, whoever created it, and any of them can edit or cancel it.
 
 ### 2. `ALLOWED_USER_IDS` (optional)
 

@@ -7,13 +7,13 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | Command | What it does |
 |---|---|
 | `/say [channel] [attachment]` | Opens a box for your message and posts it right away. |
-| `/schedule [channel] [attachment]` | Opens a box for the time and the message. |
 | `/whisper <player> [channel] [attachment]` | A secret note to one player. Leave **When** blank to send it now, or fill it in to schedule it. See [Whispers](#whispers). |
-| `/scheduled list` | Lists what's waiting to be sent. Only you see the list. |
-| `/scheduled edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
-| `/scheduled cancel <number>` | Deletes the message without sending it. |
+| `/schedule new [channel] [attachment]` | Opens a box for the time and the message. |
+| `/schedule list` | Lists what's waiting to be sent. Only you see the list. |
+| `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
+| `/schedule cancel <number>` | Deletes the message without sending it. |
 
-If you leave out the channel, the message goes to the channel you typed the command in. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
+If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
 
 You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`, `tonight 9pm`, `7pm` (the next 7pm), `12/14 7:30pm`, `dec 14 7pm`, `2026-12-14 19:30`, `in 2h 30m` or `+90m`. Times use the `TIMEZONE` from `.env`. After you schedule, the bot replies with a Discord timestamp, which shows in your own local time so you can check it.
 
@@ -23,9 +23,9 @@ You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`
 
 - **By DM first.** The bot sends your message as is, with nothing added, to the player's DMs.
 - **If their DMs are closed,** the bot opens a **private thread** for that player, named like "Thorin · notes", and posts the note there. Only that player, you and the bot are in it. Creating a private thread leaves nothing in the channel, so other players see no trace. Later notes to the same player go into the same thread. The thread is made in the `channel` you pick, or in the channel you typed the command in, so pick one the player can see. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
-- **Afterwards** the bot tells you privately how the note went out. For a scheduled whisper, it tells you by DM.
+- **Afterwards** the bot DMs you how the note went out, like every other confirmation.
 - **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
-- Scheduled whispers show up in `/scheduled list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
+- Scheduled whispers show up in `/schedule list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
 
 Notes are up to 2000 characters, plus one optional file.
 
@@ -77,11 +77,11 @@ Start-Service gmbot
 
 The bot sends scheduled messages only while the PC is on and awake. If it was off or asleep at the scheduled time, it handles the message when it comes back:
 - If it's up to 30 minutes late, the message is posted right away.
-- If it's more than 30 minutes late, it isn't posted. The bot DMs you, and `/scheduled list` marks the message as missed. Give it a new time with `/scheduled edit`, which also re-arms it, or delete it with `/scheduled cancel`.
+- If it's more than 30 minutes late, it isn't posted. The bot DMs you, and `/schedule list` marks the message as missed. Give it a new time with `/schedule edit`, which also re-arms it, or delete it with `/schedule cancel`.
 
 Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always post, however late. Pending messages are saved in `data\schedule.json`, attached files in `data\files\`, and each player's whisper thread in `data\note-threads.json`, so restarts are safe.
 
-If a message can't be sent, for example because its channel was deleted or the bot lost permission, the bot DMs you. The message stays in `/scheduled list` with a warning. Fix the problem, then use `/scheduled edit` to send it again.
+If a message can't be sent, for example because its channel was deleted or the bot lost permission, the bot DMs you. The message stays in `/schedule list` with a warning. Fix the problem, then use `/schedule edit` to send it again.
 
 To run it all the time without your PC, any small always-on host that runs Python works, such as a Raspberry Pi or a cheap VPS. Copy the folder over, including `.env` and `data\`.
 

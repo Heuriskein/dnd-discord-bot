@@ -4,6 +4,7 @@ Discord is faked with mocks, so these run offline and never touch the real data/
 """
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -52,7 +53,7 @@ class WhisperTests(unittest.IsolatedAsyncioTestCase):
         self.bot.get_guild = MagicMock(return_value=self.guild)
         self.bot.get_channel = MagicMock(return_value=self.channel)
         self.bot.fetch_channel = AsyncMock(side_effect=not_found())
-        self.bot.log_whisper = AsyncMock()
+        self.bot.log_whisper = AsyncMock(return_value=None)
 
     def item(self, content="The innkeeper is lying."):
         return {"kind": "whisper", "target_id": PLAYER_ID, "channel_id": CHANNEL_ID, "guild_id": GUILD_ID,
@@ -148,9 +149,61 @@ class WhisperTests(unittest.IsolatedAsyncioTestCase):
         files = self.player.send.await_args.kwargs["files"]
         self.assertEqual([f.filename for f in files], ["map.png"])
 
+    async def test_log_channel_problem_is_reported_to_the_gm(self):
+        self.bot.log_whisper.return_value = "It wasn't copied to the log channel."
+        report = await self.bot.send_whisper(self.item(), [])
+        self.assertIn("sent by DM", report)
+        self.assertIn("wasn't copied to the log channel", report)
+
+    async def test_log_channel_without_access_explains_the_fix(self):
+        del self.bot.log_whisper                         # use the real one
+        channel = MagicMock()
+        channel.send = AsyncMock(side_effect=discord.Forbidden(
+            MagicMock(status=403, reason="Forbidden"), {"code": 50001, "message": "Missing Access"}))
+        self.bot.get_channel.return_value = channel
+        with unittest.mock.patch.object(gmbot, "GM_LOG_CHANNEL_ID", 42), self.assertLogs("gmbot", "WARNING"):
+            report = await self.bot.send_whisper(self.item(), [])
+        self.assertIn("View Channel", report)
+
     async def test_scheduled_whisper_shows_its_target(self):
         self.assertEqual(gmbot.target_of(self.item()), f"🤫 whisper to <@{PLAYER_ID}>")
         self.assertEqual(gmbot.target_of({"channel_id": CHANNEL_ID}), f"<#{CHANNEL_ID}>")
+
+
+
+class ReportPrivatelyTests(unittest.IsolatedAsyncioTestCase):
+    def interaction(self, kind=discord.InteractionType.modal_submit, done=True):
+        i = MagicMock(type=kind)
+        i.response.is_done.return_value = done
+        i.response.defer = AsyncMock()
+        i.user.send = AsyncMock()
+        i.followup.send = AsyncMock()
+        i.delete_original_response = AsyncMock()
+        return i
+
+    async def test_slash_command_clears_its_thinking_message(self):
+        i = self.interaction(discord.InteractionType.application_command, done=False)
+        await gmbot.report_privately(i, "Cancelled #3.")
+        i.response.defer.assert_awaited_once()
+        i.user.send.assert_awaited_once_with("Cancelled #3.")
+        i.delete_original_response.assert_awaited_once()
+
+    async def test_form_leaves_nothing_to_delete(self):
+        i = self.interaction()
+        await gmbot.report_privately(i, "Posted.")
+        i.delete_original_response.assert_not_awaited()
+
+    async def test_report_goes_to_the_gms_dms(self):
+        i = self.interaction()
+        await gmbot.report_privately(i, "sent by DM")
+        i.user.send.assert_awaited_once_with("sent by DM")
+        i.followup.send.assert_not_awaited()
+
+    async def test_falls_back_to_the_channel_if_gm_dms_are_closed(self):
+        i = self.interaction()
+        i.user.send.side_effect = forbidden()
+        await gmbot.report_privately(i, "sent by DM")
+        i.followup.send.assert_awaited_once_with("sent by DM", ephemeral=True)
 
 
 if __name__ == "__main__":

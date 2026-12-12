@@ -25,7 +25,7 @@ A lasting, private side channel for one player, or a few, plus the GM. Examples:
 - **Who can see private threads:** members, plus anyone with **Manage Threads** in that channel. Players shouldn't have Manage Threads. Mention this in the README.
 - **Bot permissions to add to the invite** (README step 3): Create Private Threads, Send Messages in Threads (already there), and Manage Threads (needed for `close`/lock and to see threads it didn't make).
 - **Storage:** `data/threads.json` maps thread ID to `{name, parent_id, created_by, created_at}` for `list` and autocomplete. Membership comes from Discord (`thread.fetch_members()`), so the file can't go stale.
-- **Existing commands already work in threads:** `/say` and `/schedule` accept a thread as `channel`. Scheduling into an archived thread should unarchive it before posting. Check this in `deliver()`.
+- **Existing commands already work in threads:** `/say` and `/schedule new` accept a thread as `channel`. Scheduling into an archived thread should unarchive it before posting. Check this in `deliver()`.
 - Same permission checks as the other commands: `default_permissions(manage_guild=True)` and `guild_only()`.
 
 ## Related

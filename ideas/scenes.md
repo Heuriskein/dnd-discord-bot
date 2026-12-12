@@ -71,7 +71,7 @@ Messages in a closed scene are ignored. The GM handles the conversation from the
 | `/scene close scene:<n>` | Close without posting anything. |
 | `/scene list` | Open scenes, with player, location and the state of each. |
 
-Scene numbers get autocomplete, as `/scheduled` does.
+Scene numbers get autocomplete, as `/schedule` does.
 
 ## Optional: buttons
 
