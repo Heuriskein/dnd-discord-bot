@@ -39,7 +39,7 @@ The [`d20`](https://pypi.org/project/d20/) library (MIT). It's Avrae's dice engi
 - **The endpoint works** (checked 2026-12-12). It returns `{"success": true, "data": {...}}`.
 - **Item ids are only unique per kind of item** (armor 12 and weapon 12 both exist), so item modifiers are matched on `componentId` + `componentTypeId` against the item's `definition.id` + `definition.entityTypeId`.
 - **`characterValues` also holds custom names (typeId 8) and notes (9).** Only the typeIds for skill and save adjustments (23–27, 38–41, taken from community tools and still unchecked) trigger the "manual adjustments" warning. The bot doesn't apply them.
-- **Campaign Only characters:** an optional `DDB_COBALT_SESSION` in `.env` (the GM's D&D Beyond login cookie) is traded at `auth-service.dndbeyond.com/v1/cobalt-token` for a short-lived bearer token, so the bot reads characters as the GM. D&D Beyond has no personal access tokens. **Not yet tested** with a real cookie.
+- **Campaign Only characters:** an optional `DDB_COBALT_SESSION` in `.env` (the GM's D&D Beyond login cookie) is traded at `auth-service.dndbeyond.com/v1/cobalt-token` for a short-lived bearer token, so the bot reads characters as the GM. D&D Beyond has no personal access tokens. **Works:** tested 2026-12-12 on a Campaign Only character the GM doesn't own.
 - `/character` replies are ephemeral (lookups, like `/schedule list`), not DMs.
 
 ### Linking
