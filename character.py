@@ -292,6 +292,32 @@ class Characters:
         return entry
 
 
+def roster(entries: list[tuple[int, dict]]) -> str:
+    """/character list: each character and its player, sorted by character name. A D&D Beyond character linked
+    to more than one player is marked, since only one of them is probably right."""
+    if not entries:
+        return "No characters yet. Use `/character link`, or `/character set` to type values in."
+    players_of: dict[int, list[int]] = {}
+    for uid, e in entries:
+        if e.get("ddb_id"):
+            players_of.setdefault(e["ddb_id"], []).append(uid)
+    lines = []
+    for uid, e in sorted(entries, key=lambda x: x[1].get("name", "").lower()):
+        if e.get("ddb_id"):
+            what = f"level {e.get('level', '?')}"
+        else:
+            what = "set by hand"
+        hand = len(e.get("overrides", {}))
+        extra = f", {hand} value{'s' if hand != 1 else ''} set by hand" if hand and e.get("ddb_id") else ""
+        dup = len(players_of.get(e.get("ddb_id"), [])) > 1
+        lines.append(f"{'⚠ ' if dup else ''}**{e.get('name', '?')}** ({what}{extra}) → <@{uid}>")
+    text = "\n".join(lines)
+    if any(len(v) > 1 for v in players_of.values()):
+        text += ("\n\n⚠ The same character is linked to more than one player. "
+                 "Remove the wrong link with `/character unlink`.")
+    return text
+
+
 def value_of(entry: dict, stat: str) -> int | None:
     """The modifier a roll uses: the override if there is one, else D&D Beyond's, else None."""
     if stat in entry.get("overrides", {}):

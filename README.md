@@ -13,6 +13,7 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
 | `/schedule cancel <number>` | Deletes the message without sending it. |
 | `/character link <player> <url>` | Links a player to their D&D Beyond character and shows you the modifiers it works out. See [Characters](#characters). |
+| `/character list` | Every character in the server and the player it's linked to. Flags a character linked to more than one player. |
 | `/character show <player>` | Shows a player's modifiers. |
 | `/character set <player> <stat> <value>` | Sets one modifier by hand, e.g. `perception +7`. It wins over D&D Beyond. `clear` removes it. |
 | `/character refresh [player]` | Reads characters from D&D Beyond again, e.g. after a level-up. Without a player, everyone. |
@@ -64,6 +65,8 @@ The bot keeps each player's modifiers (ability checks, saves, skills and initiat
 **Link each player once:** `/character link player:@Thorin url:https://www.dndbeyond.com/characters/12345678`. Copy the link from the character's page on D&D Beyond. The bot reads the sheet and shows you a table of what it worked out: P marks proficiency, E expertise, ½ half proficiency (Jack of All Trades). **Check it against the sheet.** It adds up race, class, background, feats and equipped (and attuned) magic items. Unusual features may come out wrong, and it doesn't read manual adjustments made on D&D Beyond (it warns you if the sheet has any).
 
 **Fix anything wrong by hand:** `/character set player:@Thorin stat:Perception value:+7`. A value set by hand is marked ✱ and always wins, even after a refresh. `value:clear` goes back to D&D Beyond's number. You can also skip D&D Beyond entirely and set every value by hand.
+
+**To see who has which character,** run `/character list`. It also warns if one D&D Beyond character is linked to more than one player, so you can `/character unlink` the wrong one.
 
 **After a level-up,** run `/character refresh`. Without a player it refreshes everyone, and tells you what changed. Values set by hand are kept. Linking a player to a *different* character clears them.
 

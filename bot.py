@@ -10,7 +10,7 @@ that in Server Settings > Integrations):
   /schedule cancel <number>
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
                                             default, players' rolls are public by default
-  /character link|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
+  /character link|list|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
   /check <skill> [player] [roll] [secret]   roll a skill or save with a character's modifier. For everyone,
                                             with the same secret rule as /roll
 """
@@ -953,6 +953,13 @@ async def character_link(interaction: discord.Interaction, player: discord.Membe
     await interaction.followup.send(
         chars.sheet(entry, player.display_name) +
         "\nCheck these against the sheet. Fix any that are wrong with `/character set`.", ephemeral=True)
+
+
+@character.command(name="list", description="Every character in this server, and which player it's linked to")
+async def character_list(interaction: discord.Interaction):
+    text = chars.roster(bot.characters.all_in(interaction.guild_id))
+    await interaction.response.send_message(text[:MAX_LEN], ephemeral=True,
+                                            allowed_mentions=discord.AllowedMentions.none())
 
 
 @character.command(name="show", description="Show a player's modifiers")

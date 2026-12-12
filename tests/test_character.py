@@ -177,6 +177,27 @@ class StorageTests(unittest.TestCase):
         self.assertIn("+5✱", text)
 
 
+class RosterTests(unittest.TestCase):
+    def test_lists_characters_and_flags_duplicates(self):
+        nina = {"ddb_id": 5, "name": "Nina", "level": 1, "overrides": {}}
+        text = chars.roster([(10, {"ddb_id": 6, "name": "vesk", "level": 2, "overrides": {"stealth": 3}}),
+                             (11, dict(nina)), (12, dict(nina)),
+                             (13, {"name": "Thorin", "values": {}, "overrides": {"perception": 4}})])
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "⚠ **Nina** (level 1) → <@11>")
+        self.assertEqual(lines[1], "⚠ **Nina** (level 1) → <@12>")
+        self.assertEqual(lines[2], "**Thorin** (set by hand) → <@13>")
+        self.assertEqual(lines[3], "**vesk** (level 2, 1 value set by hand) → <@10>")
+        self.assertIn("linked to more than one player", text)
+
+    def test_no_duplicates_no_warning(self):
+        text = chars.roster([(10, {"ddb_id": 6, "name": "Vesk", "level": 2, "overrides": {}})])
+        self.assertNotIn("⚠", text)
+
+    def test_empty(self):
+        self.assertIn("No characters yet", chars.roster([]))
+
+
 class LinkCommandTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
