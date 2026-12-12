@@ -1,6 +1,6 @@
 # Checks: dice, D&D Beyond characters, and text that depends on a roll
 
-**Status:** **Planned.** Back to the [ideas index](../ideas.md).
+**Status:** **Building.** `/roll` is built. `/character`, `/check` and the D&D Beyond fetch are next. Back to the [ideas index](../ideas.md).
 
 The GM sets up an ability check for a player in advance: the skill, the DC, and what happens on a success and on a failure. The bot rolls it, or asks the player to, and posts the matching text. Each player's modifiers come from their D&D Beyond character.
 
@@ -31,7 +31,7 @@ No Claude and no Message Content intent. Players don't type anything to the bot,
 
 The [`d20`](https://pypi.org/project/d20/) library (MIT). It's Avrae's dice engine: `1d20+5`, `2d20kh1` for advantage, `4d6kh3`, and a readable breakdown. It goes in `requirements.txt`. Don't write a parser.
 
-`/roll <dice> [where]` is a plain roll for the GM, posted as *"🎲 1d20+5 → (14) + 5 = **19**"*. With `secret:true` it comes only to the GM (as an ephemeral reply). Useful on its own, and it tests the dice part before anything else is built.
+**Built:** `/roll <dice> [label] [secret] [channel]`, in `dice.py` (tested in `tests/test_dice.py`) and `bot.py`. It's posted as *"🎲 **Goblin attack**: 1d20 (14) + 5 = **19**"*, with mentions off. **Players can use it too.** The GM's rolls are **secret by default** (GM's decision: leaking a roll costs more than not sharing one), and come only to the GM, as an ephemeral reply, unless `secret:False`. Players' rolls are public by default, posted as a reply to their own command so Discord shows who rolled (a player can't post text that looks like the GM's), and secret with `secret:True`. Only the GM can pick a `channel`. "GM" means on `ALLOWED_USER_IDS` if set, otherwise Manage Server (`is_gm`). `/roll` is in `PLAYER_COMMANDS`, which `GMTree.interaction_check` lets through. When posted in another channel, the GM also gets the roll by DM. When a roll with every die shown would go over 2000 characters, only the dice typed and the total are shown.
 
 ## Characters
 
@@ -122,7 +122,7 @@ Numbers get autocomplete, as `/schedule` does. Stored in `data/checks.json`: `ne
 
 ## Build order
 
-1. **`/roll`** and the `d20` dependency.
+1. **`/roll`** and the `d20` dependency. **Built.**
 2. **`/character`** with manual `set` and `show` only, then `/check` in all three modes, using manual values. Usable end to end with no D&D Beyond.
 3. **D&D Beyond fetch:** check the endpoint, save fixtures, write the calculator with tests, add `link` and `refresh`.
 

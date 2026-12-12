@@ -12,10 +12,31 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/schedule list` | Lists what's waiting to be sent. Only you see the list. |
 | `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
 | `/schedule cancel <number>` | Deletes the message without sending it. |
+| `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
 
 If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
 
 You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`, `tonight 9pm`, `7pm` (the next 7pm), `12/14 7:30pm`, `dec 14 7pm`, `2026-12-14 19:30`, `in 2h 30m` or `+90m`. Times use the `TIMEZONE` from `.env`. After you schedule, the bot replies with a Discord timestamp, which shows in your own local time so you can check it.
+
+## Rolling dice
+
+**Everyone can use `/roll`**, players included. It's the only command they see.
+
+`/roll 1d20+5` rolls with each die shown: *🎲 1d20 (14) + 5 = **19***. Add a `label` to say what it's for: *🎲 **Stealth**: 1d20 (14) + 5 = **19***. A label never pings anyone, even if it contains `@everyone`.
+
+**Who sees it depends on who rolls:**
+
+| | Default | To change it |
+|---|---|---|
+| **You (the GM)** | **Secret:** only you see it, and nothing is posted | `secret:False` posts it in the channel as the bot |
+| **Players** | **Public:** posted as a reply to their command, so Discord shows "Thorin used /roll" above it | `secret:True` shows it only to them |
+
+Your rolls are secret by default because a roll shown by mistake can't be taken back, while a secret one can just be rolled again in the open. To add `secret`, press Tab after the dice (or click after them), pick **secret** and choose True or False.
+
+Players' rolls always show who rolled, so a player can't make a message that looks like it came from you. They don't need the bot to have permission to post in the channel either.
+
+- **Dice:** `1d20+5`, `8d6`, `2d20kh1+3` (advantage: keep the highest), `2d20kl1` (disadvantage: keep the lowest), `4d6kh3`, `1d8+1d6+3`. A 20 or a 1 on a die is shown in bold, and dice that were dropped are crossed out. Up to 1000 dice in one roll.
+- **`channel`** (GM only, with `secret:False`): post the roll somewhere else. The bot then DMs you the roll too, since you won't see it where you are. If you pick a channel but leave the roll secret, nothing is posted, and the reply says so. Players' rolls always go in the channel they type in.
 
 ## Whispers
 
@@ -33,7 +54,7 @@ Notes are up to 2000 characters, plus one optional file.
 
 ## Who can use it
 
-Only people with **Manage Server** permission can see the commands. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
+Only people with **Manage Server** permission can see the commands, except `/roll`, which everyone can use. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
 
 ## One-time setup
 

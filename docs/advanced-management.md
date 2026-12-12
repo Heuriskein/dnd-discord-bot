@@ -4,11 +4,11 @@ Back to the [README](../README.md).
 
 ## Who can use the bot
 
-The bot has no built-in idea of "the GM". It lets anyone who passes two checks use it.
+The bot has no built-in idea of "the GM". It lets anyone who passes two checks use it. The one exception is `/roll`, which everyone can use: see [`/roll` is for everyone](#roll-is-for-everyone).
 
 ### 1. The Manage Server permission (always on)
 
-Every command is registered with Discord as needing **Manage Server**. Discord hides the commands from everyone else, so the bot never even sees their attempts.
+Every command except `/roll` is registered with Discord as needing **Manage Server**. Discord hides the commands from everyone else, so the bot never even sees their attempts.
 
 A server admin can change who sees the commands, by role, user or channel, under **Server Settings → Integrations → your bot**.
 
@@ -32,6 +32,12 @@ For a strict list, put Discord user IDs in `.env`. The bot then rejects commands
 Both checks apply. A user needs to see the command, through Manage Server or an Integrations override, **and** be on the list. To check it worked, ask someone who isn't on the list to try a command. They should get "You don't have permission to use this command." or not see the command at all.
 
 Leave `ALLOWED_USER_IDS` empty to go back to "anyone with Manage Server".
+
+### `/roll` is for everyone
+
+`/roll` is registered with no required permission, and `ALLOWED_USER_IDS` doesn't block it. The same two checks decide **who counts as the GM** for it. Their rolls are secret by default, they can pick a `channel`, and the bot posts their public rolls as itself. Everyone else gets public-by-default rolls, posted as a reply to their command, in the channel they typed it in.
+
+If an Integrations override limits the whole bot (not one command) to certain roles, `/roll` is limited too. To open it up, go to **Server Settings → Integrations → your bot**, pick `/roll`, and allow @everyone.
 
 ### Who gets the bot's DMs
 

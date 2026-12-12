@@ -1,13 +1,15 @@
 """A Discord bot that posts the GM's messages, right away or at a scheduled time.
 
-Slash commands (hidden from everyone without Manage Server, unless you change that in
-Server Settings > Integrations):
+Slash commands (all but /roll are hidden from everyone without Manage Server, unless you change
+that in Server Settings > Integrations):
   /say [channel] [attachment]                post now
   /whisper <player> [attachment]             a secret note to one player, now or later
   /schedule new [channel] [attachment]       post later
   /schedule list                             what's waiting to go out
   /schedule edit <number> [channel] [attachment]
   /schedule cancel <number>
+  /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
+                                            default, players' rolls are public by default
 """
 import io
 import json
@@ -25,6 +27,7 @@ from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
 
+from dice import BadDice, roll as roll_dice, roll_line
 from timeparse import parse_when
 
 ROOT = Path(__file__).parent
@@ -182,6 +185,14 @@ def target_of(item: dict) -> str:
     if item.get("kind") == "whisper":
         return f"🤫 whisper to <@{item['target_id']}>"
     return f"<#{item['channel_id']}>"
+
+
+def is_gm(interaction: discord.Interaction) -> bool:
+    """Whether this person counts as the GM: on ALLOWED_USER_IDS if it's set, otherwise has Manage Server."""
+    if ALLOWED_USERS:
+        return interaction.user.id in ALLOWED_USERS
+    perms = getattr(interaction.user, "guild_permissions", None)
+    return bool(perms and perms.manage_guild)
 
 
 def note_parent(channel) -> discord.TextChannel | None:
@@ -365,8 +376,13 @@ class RetryView(discord.ui.View):
 
 # ---------------------------------------------------------------- the bot
 
+PLAYER_COMMANDS = {"roll"}     # commands everyone may use. The rest are the GM's.
+
+
 class GMTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if (interaction.data or {}).get("name") in PLAYER_COMMANDS:
+            return True
         if ALLOWED_USERS and interaction.user.id not in ALLOWED_USERS:
             if interaction.type == discord.InteractionType.application_command:
                 await interaction.response.send_message(
@@ -610,6 +626,58 @@ async def whisper(interaction: discord.Interaction, player: discord.Member,
         await interaction.response.send_message("Bots can't receive whispers.", ephemeral=True)
         return
     await interaction.response.send_modal(WhisperModal(player, interaction.channel, attachment))
+
+
+@bot.tree.command(name="roll", description="Roll dice")
+@app_commands.describe(dice="e.g. 1d20+5 · 2d20kh1+3 (advantage) · 2d20kl1 (disadvantage) · 8d6",
+                       label="What it's for, shown with the roll, e.g. Stealth",
+                       secret="True: only you see the roll. Default: secret for the GM, public for players",
+                       channel="GM only: where to post it (default: this channel)")
+@app_commands.guild_only()
+async def roll(interaction: discord.Interaction, dice: app_commands.Range[str, 1, 200],
+               label: app_commands.Range[str, 1, 100] | None = None, secret: bool | None = None,
+               channel: Channel | None = None):
+    """Everyone can roll. The GM's rolls are secret unless secret:False, because a leaked roll can't be
+    taken back. Players' rolls are public unless secret:True, and are posted as a reply to their own
+    command, so Discord shows who rolled and a player can't post text that looks like the GM's."""
+    gm = is_gm(interaction)
+    if channel and not gm:
+        await interaction.response.send_message(
+            "Your rolls go in the channel you type `/roll` in. Leave out `channel`.", ephemeral=True)
+        return
+    try:
+        line = roll_line(roll_dice(dice), label or "")
+    except BadDice as e:
+        await interaction.response.send_message(str(e), ephemeral=True)
+        return
+    if secret is None:
+        secret = gm
+    if not gm:
+        await interaction.response.send_message(line, ephemeral=secret,
+                                                allowed_mentions=discord.AllowedMentions.none())
+        return
+    if secret:
+        if channel:
+            line += f"\n-# Secret, so it wasn't posted in {channel.mention}. Add `secret:False` to post it."
+        await interaction.response.send_message(line, ephemeral=True)
+        return
+    target = channel or interaction.channel
+    if problem := cannot_post(target, None):
+        await interaction.response.send_message(problem, ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    try:
+        msg = await target.send(line, allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException as e:
+        await interaction.followup.send(f"Couldn't post in {target.mention}: {e.text or e}\n{line}", ephemeral=True)
+        return
+    if target.id != interaction.channel_id:
+        await report_privately(interaction, f"Rolled in {target.mention}: {line}\n{msg.jump_url}")
+    else:
+        try:
+            await interaction.delete_original_response()      # the roll itself is the confirmation
+        except discord.HTTPException:
+            pass
 
 
 schedule = app_commands.Group(name="schedule", description="Schedule messages, and see or change them",
