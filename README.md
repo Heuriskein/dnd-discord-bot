@@ -21,13 +21,13 @@ You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`
 
 `/whisper` sends one player a note that nobody else can see, or even tell exists.
 
-- **By DM first.** The note arrives in the player's DMs from the bot, headed "🤫 A secret note from the GM".
+- **By DM first.** The bot sends your message as is, with nothing added, to the player's DMs.
 - **If their DMs are closed,** the bot opens a **private thread** for that player, named like "Thorin · notes", and posts the note there. Only that player, you and the bot are in it. Creating a private thread leaves nothing in the channel, so other players see no trace. Later notes to the same player go into the same thread. The thread is made in the `channel` you pick, or in the channel you typed the command in, so pick one the player can see. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
 - **Afterwards** the bot tells you privately how the note went out. For a scheduled whisper, it tells you by DM.
 - **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
 - Scheduled whispers show up in `/scheduled list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
 
-Notes are up to 1800 characters, plus one optional file.
+Notes are up to 2000 characters, plus one optional file.
 
 ## Who can use it
 

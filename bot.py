@@ -42,7 +42,6 @@ GM_LOG_CHANNEL_ID = int(os.getenv("GM_LOG_CHANNEL_ID", "0").strip() or 0)
 DATA = ROOT / "data"
 FILES = DATA / "files"
 MAX_LEN = 2000          # Discord's limit for a bot message
-NOTE_LEN = 1800         # whispers get a short header, so leave room for it
 CHECK_SECONDS = 15
 
 log = logging.getLogger("gmbot")
@@ -284,7 +283,7 @@ class WhisperModal(discord.ui.Modal):
                  when_text: str = "", body: str = ""):
         super().__init__(title=f"Whisper to {player.display_name}"[:45])
         self.player, self.channel, self.attachment = player, channel, attachment
-        self.text = message_box(body, required=attachment is None, max_length=NOTE_LEN)
+        self.text = message_box(body, required=attachment is None, max_length=MAX_LEN)
         self.when = when_box(when_text, required=False)
         self.add_item(self.text)
         self.add_item(self.when)
@@ -374,7 +373,7 @@ def as_files(blobs: list[tuple[str, bytes]]) -> list[discord.File]:
 
 async def send_note(dest, header: str, content: str, blobs: list[tuple[str, bytes]],
                     mentions: discord.AllowedMentions | None = None):
-    """Send header + note as one message, or as two if together they're too long."""
+    """Send header + note as one message, or as two if together they're too long. (For the GM log.)"""
     kw = {"allowed_mentions": mentions} if mentions else {}
     if len(header) + 1 + len(content) <= MAX_LEN:
         await dest.send(f"{header}\n{content}", files=as_files(blobs), **kw)
@@ -487,11 +486,11 @@ class GMBot(discord.Client):
         content = item["content"]
 
         try:
-            await send_note(member, f"🤫 **A secret note from the GM** · {guild.name}", content, blobs)
+            await member.send(content or None, files=as_files(blobs))
             how = "sent by DM"
         except discord.Forbidden:
             thread = await self.notes_thread(guild, member, item)
-            await send_note(thread, f"🤫 {member.mention}", content, blobs)
+            await thread.send(content or None, files=as_files(blobs))
             how = f"their DMs are closed, so I posted it in their private thread {thread.mention}"
 
         log.info("Whispered to %s (%s)", member, how)

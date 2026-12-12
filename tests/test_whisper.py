@@ -64,7 +64,7 @@ class WhisperTests(unittest.IsolatedAsyncioTestCase):
     async def test_dm_when_dms_are_open(self):
         report = await self.bot.send_whisper(self.item(), [])
         self.assertIn("sent by DM", report)
-        self.assertIn("The innkeeper is lying.", self.sent_text(self.player.send))
+        self.assertEqual(self.sent_text(self.player.send), "The innkeeper is lying.")    # nothing added
         self.channel.create_thread.assert_not_awaited()
         self.bot.log_whisper.assert_awaited_once()
 
@@ -76,8 +76,9 @@ class WhisperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["type"], discord.ChannelType.private_thread)
         self.assertFalse(kwargs["invitable"])
         self.thread.add_user.assert_any_await(self.player)
-        self.assertIn("The innkeeper is lying.", self.sent_text(self.thread.send))
-        self.assertIn(f"<@{PLAYER_ID}>", self.sent_text(self.thread.send))
+        self.assertEqual(self.sent_text(self.thread.send), "The innkeeper is lying.")
+        intro = self.thread.send.await_args_list[0].args[0]           # first message pings them into it
+        self.assertIn(f"<@{PLAYER_ID}>", intro)
         self.assertIn(f"<#{THREAD_ID}>", report)
         self.assertEqual(self.bot.note_threads.get(GUILD_ID, PLAYER_ID), THREAD_ID)
 
@@ -132,10 +133,15 @@ class WhisperTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(gmbot.WhisperFailed, "isn't in the server"):
             await self.bot.send_whisper(self.item(), [])
 
-    async def test_long_note_is_split_from_its_header(self):
+    async def test_full_length_note_is_one_message(self):
         await self.bot.send_whisper(self.item("x" * gmbot.MAX_LEN), [])
-        self.assertEqual(self.player.send.await_count, 2)
-        self.assertEqual(self.player.send.await_args_list[1].args[0], "x" * gmbot.MAX_LEN)
+        self.assertEqual(self.player.send.await_count, 1)
+
+    async def test_log_copy_splits_header_from_a_long_note(self):
+        channel = MagicMock()
+        channel.send = AsyncMock()
+        await gmbot.send_note(channel, "🤫 To Thorin", "x" * gmbot.MAX_LEN, [])
+        self.assertEqual([c.args[0] for c in channel.send.await_args_list], ["🤫 To Thorin", "x" * gmbot.MAX_LEN])
 
     async def test_attachment_goes_with_the_note(self):
         await self.bot.send_whisper(self.item(), [("map.png", b"png-bytes")])

@@ -11,10 +11,10 @@ What's decided:
 
 ## Phase 1: built
 
-`/whisper <player> [channel] [attachment]` opens a form with the message (up to 1800 characters, leaving room for the header) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule` does, with `"kind": "whisper"` and `"target_id"`.
+`/whisper <player> [channel] [attachment]` opens a form with the message (up to 2000 characters) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule` does, with `"kind": "whisper"` and `"target_id"`.
 
 Delivery (`GMBot.send_whisper`):
-1. **DM** the player, headed "🤫 A secret note from the GM · <server>".
+1. **DM** the player the message exactly as written, with no header. (A header was tried and dropped as clunky.)
 2. **If DMs are closed** (`discord.Forbidden`), post the note in the player's **private notes thread** (`GMBot.notes_thread`):
    - The bot creates it on first use in `channel` (or its parent, if `channel` is a thread): `type=private_thread`, `invitable=False`, a week's auto-archive. It's named "<player> · notes". The bot adds the player and the GM.
    - Creating a private thread posts nothing in the parent channel, so nobody else sees a trace. Anyone with Manage Threads can still see private threads.
