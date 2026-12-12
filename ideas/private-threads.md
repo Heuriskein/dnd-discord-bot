@@ -1,6 +1,18 @@
 # Private threads
 
-**Status:** planned, not built. Back to the [ideas index](../ideas.md).
+**Status:** **built.** Back to the [ideas index](../ideas.md).
+
+## As built
+
+All six commands, as planned below, in `bot.py` (`PrivateThreads`, the `/thread` group), tested in `tests/test_threads.py`. Differences and things found:
+- **Who's in a thread needs the Server Members intent.** `Thread.fetch_members()` only returns other members if the application has Server Members switched on in the Developer Portal (discord.py `threads.py`). The GM chose that over the bot keeping its own record, so the list can't go stale. The bot doesn't *request* the intent on its gateway connection: that would stop it from connecting at all if the switch were off. Without the switch, `/thread list` sees only the bot and says how to fix it.
+- The bot's first message in a new thread @mentions the player, and `/thread add` @mentions the added player, so they're notified. `close` and `reopen` post a 🔒/🔓 line, so players know why they can't write.
+- `close` archives and locks. `add` and `remove` unarchive first but leave a lock alone.
+- A thread deleted in Discord is forgotten the next time a command touches it.
+- Scheduled messages into an archived thread unarchive it first (`deliver()`).
+- Bot permissions were already in the invite (Create Private Threads, Manage Threads, Send Messages in Threads) from whispers.
+
+## The plan
 
 A lasting, private side channel for one player, or a few, plus the GM. Examples: "Thorin's dreams", "The rogues' guild". The GM is always a member, so they see the whole conversation without any relaying. The GM can add and remove players at any time.
 

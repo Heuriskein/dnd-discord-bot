@@ -88,7 +88,7 @@ Scene numbers get autocomplete, as `/schedule` does.
 
 Put a button for each outcome under the intro (e.g. **Open it**, **Leave it**), next to the free-text option. Clicks skip the model entirely.
 
-**Important:** `GMTree.interaction_check` currently rejects every interaction from users not on `ALLOWED_USER_IDS`, button clicks included. Limit it to application commands, or let a `scene:` custom_id prefix through. Scenes may be the first feature that needs this fix. Use `DynamicItem` with `scene:<id>:<key>` so buttons keep working after a restart.
+Button clicks aren't affected by the GM lock (`GMTree.interaction_check` only sees slash commands: see [checks](checks.md)), so players can click with no change. Use `DynamicItem` with `scene:<id>:<key>` so buttons keep working after a restart, as the check engine's `CheckButton` does.
 
 ## Model call
 
@@ -115,5 +115,5 @@ Put a button for each outcome under the intro (e.g. **Open it**, **Leave it**), 
 ## Depends on
 
 1. Nothing hard. DM mode works on its own.
-2. [Private threads](private-threads.md) for thread mode.
-3. Message Content intent (shared with [whisper](whisper.md) phase 2 and [NPC voices](npc-voices.md)).
+2. [Private threads](private-threads.md) for thread mode. **Built.**
+3. Message Content intent (shared with [NPC voices](npc-voices.md)): a switch in the Developer Portal.

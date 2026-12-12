@@ -41,7 +41,7 @@ Players talk to an NPC, such as "Grizzle the Barkeep", and a small model answers
 
 The GM-only lock uses the existing check: `ALLOWED_USER_IDS` and `GMTree.interaction_check`, plus `default_permissions(manage_guild=True)`.
 
-**Important:** `GMTree.interaction_check` currently rejects *every* interaction from users not on the list when `ALLOWED_USER_IDS` is set, and that includes button clicks. Player-facing components (none exist yet; whispers ended up not needing one) must be exempt. Limit the check to application commands, or let specific `custom_id` prefixes through.
+**Button clicks aren't affected by the GM lock.** (An earlier version of this plan said they were.) discord.py sends slash commands to `GMTree.interaction_check` and button clicks to the view store, so a player-facing button works as is. The check engine's roll button relies on this (see [checks](checks.md)).
 
 ## When the NPC answers
 
@@ -87,6 +87,6 @@ The GM-only lock uses the existing check: `ALLOWED_USER_IDS` and `GMTree.interac
 
 ## Depends on
 
-1. [Private threads](private-threads.md): conversations are private threads, and the commands to connect and disconnect players.
-2. The GM log channel and Message Content intent, from [whisper](whisper.md) phase 2. That work can be done as part of this feature if it comes first.
+1. [Private threads](private-threads.md): conversations are private threads, and the commands to connect and disconnect players. **Built.**
+2. The GM log channel, **built** (`GM_LOG_CHANNEL_ID`, from [whisper](whisper.md)), and the Message Content intent, a switch in the Developer Portal.
 3. Ideally [scenes](scenes.md), a smaller feature that builds the shared parts first: the Haiku client (`llm.py`), `ANTHROPIC_API_KEY`, the budget tracking, alerts to the GM and reading player messages. A scene outcome could also hand a thread over to an NPC.

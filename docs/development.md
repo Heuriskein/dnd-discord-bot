@@ -4,7 +4,7 @@ Back to the [README](../README.md).
 
 ## Running the tests
 
-The date and time parser (`timeparse.py`), whisper delivery, dice rolls (`dice.py` and `/roll`) characters (`character.py` and `/character`) and checks (`/check`, plus the engine for scenes' checks in `checks.py` and the roll button) have unit tests in `tests/`. They use Python's built-in `unittest`, so nothing extra needs installing. From the bot's folder:
+The date and time parser (`timeparse.py`), whisper delivery, dice rolls (`dice.py` and `/roll`) characters (`character.py` and `/character`) checks (`/check`, plus the engine for scenes' checks in `checks.py` and the roll button) and private threads (`/thread`) have unit tests in `tests/`. They use Python's built-in `unittest`, so nothing extra needs installing. From the bot's folder:
 
 ```powershell
 .venv\Scripts\python -m unittest -v

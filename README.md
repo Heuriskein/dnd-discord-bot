@@ -1,6 +1,6 @@
 # GM Discord bot
 
-Posts messages as the bot, either right away or at a time you pick. Players see only your text: there's no prefix and no "scheduled by" line.
+A helper for running a D&D game on Discord. It posts your messages as the bot, now or at a time you pick, with no prefix and no "scheduled by" line. It sends players secret notes, runs private side threads, rolls dice, and rolls skill checks using each player's D&D Beyond character.
 
 ## Commands
 
@@ -12,18 +12,53 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/schedule list` | Lists what's waiting to be sent. Only you see the list. |
 | `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
 | `/schedule cancel <number>` | Deletes the message without sending it. |
+| `/thread new <name> <player> [channel]` | Makes a private thread for a player and you, e.g. "Thorin's dreams". See [Private threads](#private-threads). |
+| `/thread add <player> [thread]` / `/thread remove <player> [thread]` | Adds a player to a private thread, or takes them out. |
+| `/thread close [thread]` / `/thread reopen <thread>` | Closes a thread (archived and locked, kept for the record), or opens it again. |
+| `/thread list` | Your private threads and who is in each. |
+| `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
+| `/check <skill> [player] [roll] [secret] [everyone]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. You can roll for one player, or for everyone at once. See [Checks](#checks). |
 | `/character link <player> <url>` | Links a player to their D&D Beyond character and shows you the modifiers it works out. See [Characters](#characters). |
 | `/character list` | Every character in the server and the player it's linked to. Flags a character linked to more than one player. |
 | `/character show <player>` | Shows a player's modifiers. |
 | `/character set <player> <stat> <value>` | Sets one modifier by hand, e.g. `perception +7`. It wins over D&D Beyond. `clear` removes it. |
 | `/character refresh [player]` | Reads characters from D&D Beyond again, e.g. after a level-up. Without a player, everyone. |
 | `/character unlink <player>` | Forgets a player's character. |
-| `/check <skill> [player] [roll] [secret] [everyone]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. You can roll for one player, or for everyone at once. See [Checks](#checks). |
-| `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
 
 If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
 
 You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`, `tonight 9pm`, `7pm` (the next 7pm), `12/14 7:30pm`, `dec 14 7pm`, `2026-12-14 19:30`, `in 2h 30m` or `+90m`. Times use the `TIMEZONE` from `.env`. After you schedule, the bot replies with a Discord timestamp, which shows in your own local time so you can check it.
+
+## Whispers
+
+`/whisper` sends one player a note that nobody else can see, or even tell exists.
+
+- **Each player gets a private notes thread,** named like "GM Notes - Thorin". Only that player, you and the bot are in it. The first whisper creates it and @mentions the player. Every later whisper to them goes into the same thread, exactly as you wrote it, with nothing added. Creating a private thread leaves nothing in the channel, so other players see no trace.
+- **Players reply in their thread,** so the whole exchange stays together and you never get a reply without its context. Answer by typing there yourself, or with `/whisper` if you want the reply to come from the bot.
+- **Where the threads live:** set `NOTES_CHANNEL_ID` in `.env` to a channel every player can see, for example #notes. If it isn't set, a player's thread is made in the channel where you first whisper to them. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
+- **Notifications:** after the first note, whether a new note notifies someone depends on their notification settings for the thread. Ask players to set their notes thread to **All Messages** (right-click the thread → Notification Settings), and do the same for yourself on each player's thread.
+- **Afterwards** the bot DMs you a link to the note, like every other confirmation.
+- **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
+- Scheduled whispers show up in `/schedule list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
+
+Notes are up to 2000 characters, plus one optional file.
+
+## Private threads
+
+A private thread is a lasting side channel for one player, or a few, plus you: *"Thorin's dreams"*, *"The rogues' guild"*. Only the people in it can see it, and you're always in it.
+
+- **`/thread new name:Thorin's dreams player:@Thorin`** makes the thread under the channel you're in (or pick a `channel`) and adds you and the player. The bot's first message @mentions them, so they notice. Players can't add anyone else.
+- **`/thread add player:@Mira`** and **`/thread remove player:@Mira`** change who's in it. Type them inside the thread, or pick the thread with `thread`. An added player gets an @mention. A removed player can't see the thread any more.
+- **`/thread close`** posts *"🔒 The GM closed this thread."*, then archives and locks it. It's kept, and only you can post in it. **`/thread reopen`** opens it again.
+- **`/thread list`** shows your private threads, whether each is open or closed, and who is in it. Only you see it.
+
+`/say` and `/schedule` can post into a private thread: pick it as the `channel`. A thread nobody has written in for a week archives itself (it's hidden but not lost). A scheduled message reopens it before posting.
+
+**Setup:** `/thread list` needs Discord to tell the bot who's in each thread. In the [Developer Portal](https://discord.com/developers/applications), open your application → **Bot**, turn on **Server Members Intent** under Privileged Gateway Intents, and save. If the list still shows only the bot, run `Restart-Service gmbot`. Without the switch, the list shows only the bot, and says so. Everything else works without it.
+
+**Who else can see private threads:** anyone with **Manage Threads** in that channel. Don't give players that permission. A player can only be in a thread under a channel they can see.
+
+`/whisper` uses the same kind of thread: each player gets one notes thread, managed by the bot. `/thread` is for everything else.
 
 ## Rolling dice
 
@@ -106,20 +141,6 @@ To renew it:
 4. Run `Restart-Service gmbot` from an admin PowerShell. The bot reads `.env` only when it starts.
 5. Run `/character refresh` to check it works.
 
-## Whispers
-
-`/whisper` sends one player a note that nobody else can see, or even tell exists.
-
-- **Each player gets a private notes thread,** named like "GM Notes - Thorin". Only that player, you and the bot are in it. The first whisper creates it and @mentions the player. Every later whisper to them goes into the same thread, exactly as you wrote it, with nothing added. Creating a private thread leaves nothing in the channel, so other players see no trace.
-- **Players reply in their thread,** so the whole exchange stays together and you never get a reply without its context. Answer by typing there yourself, or with `/whisper` if you want the reply to come from the bot.
-- **Where the threads live:** set `NOTES_CHANNEL_ID` in `.env` to a channel every player can see, for example #notes. If it isn't set, a player's thread is made in the channel where you first whisper to them. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
-- **Notifications:** after the first note, whether a new note notifies someone depends on their notification settings for the thread. Ask players to set their notes thread to **All Messages** (right-click the thread → Notification Settings), and do the same for yourself on each player's thread.
-- **Afterwards** the bot DMs you a link to the note, like every other confirmation.
-- **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
-- Scheduled whispers show up in `/schedule list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
-
-Notes are up to 2000 characters, plus one optional file.
-
 ## Who can use it
 
 Only people with **Manage Server** permission can see the commands, except `/roll` and `/check`, which everyone can use. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
@@ -127,8 +148,8 @@ Only people with **Manage Server** permission can see the commands, except `/rol
 ## One-time setup
 
 1. Go to https://discord.com/developers/applications and choose **New Application**. Give it the name players should see.
-2. Under **Bot**, click **Reset Token**, then copy the token. You can also set the avatar here.
-3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Read Message History, Mention Everyone. (The thread permissions are for whispers. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
+2. Under **Bot**, click **Reset Token**, then copy the token. You can also set the avatar here. On the same page, under Privileged Gateway Intents, turn on **Server Members Intent** and save: `/thread list` needs it to see who's in each thread.
+3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Read Message History, Mention Everyone. (The thread permissions are for whispers and private threads. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
 4. Double-click `install-service.bat` and accept the admin prompt. The first time, it opens `.env` in Notepad. Paste the token, and set `GUILD_ID` to your server's ID: turn on Developer Mode, right-click the server icon and choose Copy Server ID. Check `TIMEZONE` too. Save the file.
 5. Double-click `install-service.bat` again. It installs everything and starts the service, which takes a minute or two the first time:
    - an all-users Python 3.12, through winget. Services can't use the Microsoft Store Python.
@@ -170,7 +191,7 @@ The bot sends scheduled messages only while the PC is on and awake. If it was of
 - If it's up to 30 minutes late, the message is posted right away.
 - If it's more than 30 minutes late, it isn't posted. The bot DMs you, and `/schedule list` marks the message as missed. Give it a new time with `/schedule edit`, which also re-arms it, or delete it with `/schedule cancel`.
 
-Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always post, however late. Pending messages are saved in `data\schedule.json`, attached files in `data\files\`, and each player's whisper thread in `data\note-threads.json`, so restarts are safe.
+Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always post, however late. Everything the bot keeps is in `data\`, so restarts are safe: pending messages in `schedule.json` and their files in `files\`, each player's whisper thread in `note-threads.json`, private threads in `threads.json`, and characters in `characters.json`. (`checks.json` is for checks in scenes, which are planned.)
 
 If a message can't be sent, for example because its channel was deleted or the bot lost permission, the bot DMs you. The message stays in `/schedule list` with a warning. Fix the problem, then use `/schedule edit` to send it again.
 

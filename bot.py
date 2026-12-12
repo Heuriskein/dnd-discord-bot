@@ -10,6 +10,7 @@ that in Server Settings > Integrations):
   /schedule cancel <number>
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
                                             default, players' rolls are public by default
+  /thread new|add|remove|close|reopen|list  private side threads for some players and the GM
   /character link|list|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
   /check <skill> [player] [roll] [secret] [everyone]   roll a skill or save with a character's modifier. For everyone,
                                             with the same secret rule as /roll
@@ -118,6 +119,36 @@ class NoteThreads:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.map, indent=2), "utf-8")
         os.replace(tmp, self.path)
+
+
+class PrivateThreads:
+    """The private threads made with /thread new, in data/threads.json: thread id → name, server, parent
+    channel, who made it and when. Who's in each thread isn't stored: Discord is asked, so it can't go stale."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.map: dict[str, dict] = json.loads(path.read_text("utf-8")) if path.exists() else {}
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.map, indent=2), "utf-8")
+        os.replace(tmp, self.path)
+
+    def add(self, thread_id: int, info: dict) -> None:
+        self.map[str(thread_id)] = info
+        self.save()
+
+    def get(self, thread_id: int) -> dict | None:
+        return self.map.get(str(thread_id))
+
+    def remove(self, thread_id: int) -> None:
+        if self.map.pop(str(thread_id), None) is not None:
+            self.save()
+
+    def in_guild(self, guild_id: int) -> list[tuple[int, dict]]:
+        return sorted(((int(k), v) for k, v in self.map.items() if v["guild_id"] == guild_id),
+                      key=lambda x: x[1]["name"].lower())
 
 
 def delete_files(files: list[dict]) -> None:
@@ -487,6 +518,7 @@ class GMBot(discord.Client):
         self.store = Store(DATA / "schedule.json")
         self.note_threads = NoteThreads(DATA / "note-threads.json")
         self.characters = chars.Characters(DATA / "characters.json")
+        self.threads = PrivateThreads(DATA / "threads.json")
         self.checks = checks.CheckStore(DATA / "checks.json")
         self.sending: set[int] = set()
         self.rolling: set[int] = set()          # checks being rolled right now, so a double click rolls once
@@ -534,6 +566,8 @@ class GMBot(discord.Client):
                 await self.tell_gm(item, f"Scheduled whisper **#{number}**: " + await self.send_whisper(item, blobs))
             else:
                 channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
+                if isinstance(channel, discord.Thread) and channel.archived:
+                    await channel.edit(archived=False)      # a quiet thread archives itself after a week
                 files = [discord.File(FILES / f["stored"], filename=f["filename"]) for f in item.get("files", [])]
                 await channel.send(item["content"] or None, files=files)
         except WhisperFailed as e:
@@ -902,6 +936,201 @@ async def schedule_cancel(interaction: discord.Interaction, number: int):
         await interaction.response.send_message(f"There's no scheduled message #{number}.", ephemeral=True)
         return
     await report_privately(interaction, f"Cancelled #{number}. Its text was:\n```\n{item['content'][:1800]}\n```")
+
+
+# ---------------------------------------------------------------- /thread
+
+thread_group = app_commands.Group(name="thread", description="Private side threads for some players and the GM",
+                                  default_permissions=gm_only, guild_only=True)
+bot.tree.add_command(thread_group)
+
+
+async def thread_autocomplete(interaction: discord.Interaction, current: str):
+    current = current.lower()
+    return [app_commands.Choice(name=info["name"][:100], value=str(tid))
+            for tid, info in bot.threads.in_guild(interaction.guild_id) if current in info["name"].lower()][:25]
+
+
+class ThreadProblem(Exception):
+    """Something the GM needs to fix before the /thread command can work. The message says what."""
+
+
+async def pick_thread(interaction: discord.Interaction, choice: str | None) -> discord.Thread:
+    """The thread a /thread command is about: the one picked, or the one the command was typed in."""
+    if choice:
+        if not choice.isdigit() or not bot.threads.get(int(choice)):
+            raise ThreadProblem(f"I don't know a private thread called `{choice}`. Pick one from the list.")
+        thread_id = int(choice)
+    elif isinstance(interaction.channel, discord.Thread) and bot.threads.get(interaction.channel.id):
+        thread_id = interaction.channel.id
+    else:
+        raise ThreadProblem("Type this in the private thread, or pick one with `thread`.")
+    try:
+        thread = interaction.guild.get_thread(thread_id) or await bot.fetch_channel(thread_id)
+    except discord.NotFound:
+        name = bot.threads.get(thread_id)["name"]
+        bot.threads.remove(thread_id)
+        raise ThreadProblem(f"**{name}** was deleted in Discord, so I've forgotten it.") from None
+    except discord.Forbidden:
+        raise ThreadProblem("I can't open that thread any more (I need View Channels and Manage Threads).") from None
+    return thread
+
+
+async def answer(interaction: discord.Interaction, text: str) -> None:
+    """A reply only the GM sees, whether or not the command has answered already."""
+    if interaction.response.is_done():
+        await interaction.followup.send(text, ephemeral=True)
+    else:
+        await interaction.response.send_message(text, ephemeral=True)
+
+
+async def unarchive(thread: discord.Thread) -> None:
+    """Adding or removing people needs an open thread. A closed (locked) one stays locked."""
+    if thread.archived:
+        await thread.edit(archived=False)
+
+
+def cannot_join(parent, member: discord.Member) -> str | None:
+    if parent is not None and not parent.permissions_for(member).view_channel:
+        return (f"{member.mention} can't see {parent.mention}, so they can't be in a thread under it. "
+                f"Give them access to {parent.mention} first.")
+    return None
+
+
+@thread_group.command(name="new", description="Make a private thread for a player and you. Add more players later")
+@app_commands.describe(name="What it's called, e.g. Thorin's dreams", player="The first player in it",
+                       channel="The channel it goes under (default: this one). Players must be able to see it")
+async def thread_new(interaction: discord.Interaction, name: app_commands.Range[str, 1, 100], player: discord.Member,
+                     channel: discord.TextChannel | None = None):
+    parent = channel or note_parent(interaction.channel)
+    if parent is None:
+        return await interaction.response.send_message(
+            "Private threads go under a text channel. Use this in one, or pick a `channel`.", ephemeral=True)
+    if player.bot:
+        return await interaction.response.send_message("Bots can't be added to threads this way.", ephemeral=True)
+    if problem := cannot_join(parent, player):
+        return await interaction.response.send_message(problem, ephemeral=True)
+    perms = parent.permissions_for(parent.guild.me)
+    if not (perms.create_private_threads and perms.send_messages_in_threads and perms.manage_threads):
+        return await interaction.response.send_message(
+            f"I need Create Private Threads, Send Messages in Threads and Manage Threads in {parent.mention}. "
+            f"Run `invite_link.py` to give me them (see the README).", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        thread = await parent.create_thread(name=name, type=discord.ChannelType.private_thread, invitable=False,
+                                            auto_archive_duration=10080)
+        bot.threads.add(thread.id, {"name": name, "guild_id": interaction.guild_id, "parent_id": parent.id,
+                                    "created_by": interaction.user.id,
+                                    "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        await thread.add_user(interaction.user)
+        await thread.add_user(player)
+        await thread.send(f"{player.mention}, this is a private thread with the GM. Only the people in it can see it.",
+                          allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[player]))
+    except discord.HTTPException as e:
+        return await answer(interaction, f"Couldn't make the thread: {e.text or e}")
+    await report_privately(interaction, f"Made the private thread {thread.mention} with {player.mention}. "
+                                        f"Add more players with `/thread add`.")
+
+
+@thread_group.command(name="add", description="Add a player to a private thread")
+@app_commands.describe(player="Who to add", thread="Which thread (default: the one you're in)")
+@app_commands.autocomplete(thread=thread_autocomplete)
+async def thread_add(interaction: discord.Interaction, player: discord.Member, thread: str | None = None):
+    try:
+        t = await pick_thread(interaction, thread)
+        if player.bot:
+            raise ThreadProblem("Bots can't be added to threads this way.")
+        if problem := cannot_join(t.parent, player):
+            raise ThreadProblem(problem)
+        await interaction.response.defer(ephemeral=True)
+        await unarchive(t)
+        await t.add_user(player)
+        await t.send(f"{player.mention}, you've been added to this thread.",
+                     allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=[player]))
+    except ThreadProblem as e:
+        return await answer(interaction, str(e))
+    except discord.HTTPException as e:
+        return await answer(interaction, f"Couldn't add {player.mention}: {e.text or e}")
+    await report_privately(interaction, f"Added {player.mention} to {t.mention}.")
+
+
+@thread_group.command(name="remove", description="Take a player out of a private thread. They can't see it any more")
+@app_commands.describe(player="Who to remove", thread="Which thread (default: the one you're in)")
+@app_commands.autocomplete(thread=thread_autocomplete)
+async def thread_remove(interaction: discord.Interaction, player: discord.Member, thread: str | None = None):
+    try:
+        t = await pick_thread(interaction, thread)
+        await interaction.response.defer(ephemeral=True)
+        await unarchive(t)
+        await t.remove_user(player)
+    except ThreadProblem as e:
+        return await answer(interaction, str(e))
+    except discord.HTTPException as e:
+        return await answer(interaction, f"Couldn't remove {player.mention}: {e.text or e}")
+    await report_privately(interaction, f"Removed {player.mention} from {t.mention}.")
+
+
+@thread_group.command(name="close", description="Close a private thread: archived and locked, kept for the record")
+@app_commands.describe(thread="Which thread (default: the one you're in)")
+@app_commands.autocomplete(thread=thread_autocomplete)
+async def thread_close(interaction: discord.Interaction, thread: str | None = None):
+    try:
+        t = await pick_thread(interaction, thread)
+        await interaction.response.defer(ephemeral=True)
+        await unarchive(t)
+        await t.send("🔒 The GM closed this thread.")
+        await t.edit(archived=True, locked=True)
+    except ThreadProblem as e:
+        return await answer(interaction, str(e))
+    except discord.HTTPException as e:
+        return await answer(interaction, f"Couldn't close it: {e.text or e}")
+    await report_privately(interaction, f"Closed {t.mention}. `/thread reopen` opens it again.")
+
+
+@thread_group.command(name="reopen", description="Open a closed private thread again")
+@app_commands.describe(thread="Which thread")
+@app_commands.autocomplete(thread=thread_autocomplete)
+async def thread_reopen(interaction: discord.Interaction, thread: str):
+    try:
+        t = await pick_thread(interaction, thread)
+        await interaction.response.defer(ephemeral=True)
+        await t.edit(archived=False, locked=False)
+        await t.send("🔓 The GM reopened this thread.")
+    except ThreadProblem as e:
+        return await answer(interaction, str(e))
+    except discord.HTTPException as e:
+        return await answer(interaction, f"Couldn't reopen it: {e.text or e}")
+    await report_privately(interaction, f"Reopened {t.mention}.")
+
+
+@thread_group.command(name="list", description="Your private threads, and who is in each")
+async def thread_list(interaction: discord.Interaction):
+    known = bot.threads.in_guild(interaction.guild_id)
+    if not known:
+        return await interaction.response.send_message("No private threads yet. Make one with `/thread new`.",
+                                                       ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    lines, only_me = [], False
+    for tid, info in known:
+        try:
+            t = interaction.guild.get_thread(tid) or await bot.fetch_channel(tid)
+            members = [m.id for m in await t.fetch_members() if m.id != bot.user.id]
+        except discord.NotFound:
+            bot.threads.remove(tid)
+            lines.append(f"~~{info['name']}~~: deleted in Discord, so I've forgotten it.")
+            continue
+        except discord.HTTPException as e:
+            lines.append(f"**{info['name']}**: couldn't check it ({e.text or e}).")
+            continue
+        only_me = only_me or not members
+        state = "closed" if t.locked else "open"
+        who = ", ".join(f"<@{m}>" for m in members) or "nobody I can see"
+        lines.append(f"**{t.mention}** ({state}) · {who}")
+    text = "\n".join(lines)
+    if only_me:
+        text += ("\n\n⚠ If people are missing, turn on the **Server Members Intent**: Discord Developer Portal → "
+                 "your application → Bot → Privileged Gateway Intents. Without it I can only see myself.")
+    await interaction.followup.send(text[:MAX_LEN], ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 # ---------------------------------------------------------------- /character
