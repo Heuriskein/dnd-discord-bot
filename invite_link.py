@@ -25,7 +25,7 @@ PERMISSIONS = discord.Permissions(
     embed_links=True,
     attach_files=True,
     mention_everyone=True,
-    # /whisper to a player whose DMs are closed: their private notes thread
+    # /whisper: each player's private notes thread
     create_private_threads=True,
     manage_threads=True,
 )

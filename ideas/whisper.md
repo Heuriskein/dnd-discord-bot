@@ -1,43 +1,40 @@
-# `/whisper`: a one-off secret note
+# `/whisper`: a secret note to one player
 
-**Status:** phase 1 **built** (one player, now or scheduled, DM or private thread, optional log channel). Phase 2 (replies, groups) is planned. Back to the [ideas index](../ideas.md).
+**Status:** **built** for one player, with replies, now or scheduled, in a private notes thread per player, with an optional log channel. `/whisper-group` is planned. Back to the [ideas index](../ideas.md).
 
 The GM sends a player something only they can see: a secret, a perception result, or a note from an NPC.
 
 What's decided:
-- **Other players must not be able to tell a note exists.** This rules out the original "Reveal button in the channel" fallback. Anyone could see that message, even if only the target could open it. Discord has no way for a bot to place a message in a channel that only one person sees. Ephemeral messages exist only as replies to something that person clicked or typed.
+- **Other players must not be able to tell a note exists.** This ruled out the original "Reveal button in the channel" idea. Anyone could see that message, even if only the target could open it. Discord has no way for a bot to place a message in a channel that only one person sees. Ephemeral messages exist only as replies to something that person clicked or typed.
+- **Threads, not DMs.** The first version DMed the player and used a private thread only if their DMs were closed. Players naturally reply to a DM, though, and the bot would have had to relay each reply to the GM without its context: many other things happen in the GM's DMs with the bot in between. In a private thread, the notes and replies sit together in order, the GM is a member and sees everything, and the bot relays nothing.
+- **Nothing added to notes.** No header, and no @mention after the thread's first message. (A "secret note from the GM" header was tried and dropped as clunky.) So players and the GM should set each notes thread to **All Messages** notifications. The bot doesn't send its own "Thorin replied" alerts: the GM decided Discord's notifications are enough.
 - A whisper can go to **several players** eventually. That isn't the usual case, so a clunkier UX is fine for it.
-- The **GM should see the whole conversation**, including players' replies (phase 2).
 
-## Phase 1: built
+## Built
 
-`/whisper <player> [channel] [attachment]` opens a form with the message (up to 2000 characters) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule new` does, with `"kind": "whisper"` and `"target_id"`.
+`/whisper <player> [attachment]` opens a form with the message (up to 2000 characters) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule new` does, with `"kind": "whisper"` and `"target_id"`. Picking a bot gets "Bots can't receive whispers." Discord's member picker can't be filtered to leave bots out.
 
-Delivery (`GMBot.send_whisper`):
-1. **DM** the player the message exactly as written, with no header. (A header was tried and dropped as clunky.)
-2. **If DMs are closed** (`discord.Forbidden`), post the note in the player's **private notes thread** (`GMBot.notes_thread`):
-   - The bot creates it on first use in `channel` (or its parent, if `channel` is a thread): `type=private_thread`, `invitable=False`, a week's auto-archive. It's named "<player> · notes". The bot adds the player and the GM.
+Delivery (`GMBot.send_whisper`, `GMBot.notes_thread`):
+1. **Find or create the player's private notes thread.**
+   - The bot creates it on first use in `NOTES_CHANNEL_ID`. If that isn't set, it uses the channel `/whisper` was typed in, or that channel's parent if it's a thread. The thread uses `type=private_thread`, `invitable=False` and a week's auto-archive, and it's named "GM Notes - <player>".
+   - It adds the player and the GM. Its first message @mentions the player and explains the thread.
    - Creating a private thread posts nothing in the parent channel, so nobody else sees a trace. Anyone with Manage Threads can still see private threads.
    - The player → thread map is in `data/note-threads.json`, so later notes reuse the thread. An archived thread is unarchived. A deleted thread is replaced.
-   - It fails with a reason the GM can act on if: `channel` isn't a text channel, the player can't see `channel`, or the bot lacks Create Private Threads or Manage Threads.
-3. **Report** to the GM by DM, so nothing is left in the channel where they typed the command: the form closes silently (`defer()` on a modal submit is a deferred update). Problems they need to act on (a bad time, an undeliverable note) stay as only-you-can-see replies, as does the report if the GM's own DMs are closed. A scheduled whisper that can't be delivered is held back and flagged in `/schedule list`, like any failed scheduled message. Discord hiccups are retried.
-4. **Log:** if `GM_LOG_CHANNEL_ID` is set, the note is copied there with how it was delivered. Mentions are suppressed in the copy.
+   - It fails with a reason the GM can act on if: the channel isn't a text channel, the player can't see it, or the bot lacks Create Private Threads or Manage Threads.
+2. **Post the note** exactly as written, with its file if there is one.
+3. **Report** to the GM by DM, with a link to the thread, like every other confirmation. The form closes silently. A scheduled whisper that can't be delivered is held back and flagged in `/schedule list`. Discord hiccups are retried.
+4. **Log:** if `GM_LOG_CHANNEL_ID` is set, the note is copied there with where it went. Mentions are suppressed in the copy. If the copy fails (usually because the bot can't see the private log channel), the report to the GM says why.
 
-Not needed after all: the Reveal button, `data/whispers.json`, `DynamicItem`, and the `GMTree.interaction_check` change. There are no player-facing buttons in phase 1.
+No player-facing buttons, no Message Content intent and no `on_message` are needed.
 
-Tests: `tests/test_whisper.py` fakes Discord with mocks. It covers DM, the thread fallback, reuse and unarchiving, replacing a deleted thread, the failure cases, long notes and attachments.
+Tests: `tests/test_whisper.py` fakes Discord with mocks. It covers creating, reusing, unarchiving and replacing the thread, `NOTES_CHANNEL_ID`, the failure cases, long notes, attachments and log-channel problems.
 
-## Phase 2: planned
+## Planned
 
-- **Player replies:** when a player answers the bot's DM, relay it to the log channel:
-  > 💬 **Thorin replied:** *their text* (attachments re-uploaded or linked)
-
-  This needs **DM message events** and the **Message Content intent**. Message Content is privileged: turn it on under Developer Portal → Bot → Privileged Gateway Intents **before** deploying the code. It needs no approval for bots in fewer than 100 servers. In code: `intents.message_content = True`, `intents.dm_messages = True`, plus an `on_message` that ignores the bot itself. Replies in a player's notes thread are already visible to the GM, so they may not need relaying.
-- **The GM replying back:** a `/whisper` to the same player covers it. Later, maybe add a **Reply** button on each relayed message that opens the message box, sends the text to that player, and logs it. (A button the GM clicks is fine as is: `interaction_check` already lets the GM through.)
-- **`/whisper-group`:** the bot replies privately with a `discord.ui.UserSelect` (`max_values=25`) and a **Write message** button that opens the message box. Each player is delivered to separately, by DM or their own notes thread, and the report lists each one. Store as `"target_ids"`, or as one scheduled item per player.
-- Players whose DMs are closed already have a two-way channel: their notes thread.
+- **`/whisper-group`:** the bot replies privately with a `discord.ui.UserSelect` (`max_values=25`) and a **Write message** button that opens the message box. Each player gets the note in their own notes thread, and the report lists each one. Store as `"target_ids"`, or as one scheduled item per player. Alternatively, a group note could go to one shared private thread for those players, which overlaps with [private threads](private-threads.md).
+- **Optional alerts to the GM**, if Discord's notifications turn out unreliable: an `on_message` for messages in notes threads that DMs the GM a link to the reply, once per thread until the GM or bot posts again. Message events carry the author and a jump URL without the Message Content intent.
 
 ## Related
 
 - [Private threads](private-threads.md): the general `/thread` commands. A player's notes thread is a special case that the bot manages itself.
-- [NPC voices](npc-voices.md) and [scenes](scenes.md) use the same log channel and Message Content intent.
+- [NPC voices](npc-voices.md) and [scenes](scenes.md) also run in private threads.

@@ -30,4 +30,4 @@ A lasting, private side channel for one player, or a few, plus the GM. Examples:
 
 ## Related
 
-- [Whisper](whisper.md): when a player's DMs are closed, the whisper report can offer to start a private thread with them.
+- [Whisper](whisper.md): each player already gets a bot-managed private notes thread for whispers. `/thread` is for everything else: group side channels, and threads the GM opens and closes by hand.

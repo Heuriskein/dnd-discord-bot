@@ -61,7 +61,7 @@ The GM-only lock uses the existing check: `ALLOWED_USER_IDS` and `GMTree.interac
 
 - Use **webhooks**, so each NPC posts with its own name and avatar. Create one webhook per parent channel (`channel.create_webhook`) and send with `webhook.send(content, username=npc.name, avatar_url=..., thread=thread)`. Webhooks can post into private threads under that channel.
 - **Avatar storage:** Discord attachment URLs expire, so `avatar_url` can't point at an upload. Options: give each NPC its own webhook with the avatar baked in (`create_webhook(name=..., avatar=bytes)`; Discord allows 15 webhooks per channel), or host the images somewhere stable. Decide when building.
-- **Bot permissions to add to the invite:** Manage Webhooks. This also needs the private threads permissions and the **Message Content intent**, as the whisper reply relay does.
+- **Bot permissions to add to the invite:** Manage Webhooks. This also needs the private threads permissions and the **Message Content intent**, so the NPC can read what players write.
 
 ## Model call
 

@@ -3,7 +3,7 @@
 Slash commands (hidden from everyone without Manage Server, unless you change that in
 Server Settings > Integrations):
   /say [channel] [attachment]                post now
-  /whisper <player> [channel] [attachment]   a secret note to one player, now or later
+  /whisper <player> [attachment]             a secret note to one player, now or later
   /schedule new [channel] [attachment]       post later
   /schedule list                             what's waiting to go out
   /schedule edit <number> [channel] [attachment]
@@ -36,6 +36,8 @@ TZ = ZoneInfo(os.getenv("TIMEZONE", "America/Los_Angeles").strip())
 ALLOWED_USERS = {int(x) for x in re.split(r"[,\s]+", os.getenv("ALLOWED_USER_IDS", "").strip()) if x}
 # A message more than this late (e.g. the PC was off) is held back instead of posted. 0 = always post.
 MAX_LATE = timedelta(minutes=int(os.getenv("MAX_LATE_MINUTES", "30").strip() or 0))
+# The channel whose private threads hold each player's whispers. Unset: the channel /whisper is typed in.
+NOTES_CHANNEL_ID = int(os.getenv("NOTES_CHANNEL_ID", "0").strip() or 0)
 # Optional private channel where every whisper is copied, so the GM has a record.
 GM_LOG_CHANNEL_ID = int(os.getenv("GM_LOG_CHANNEL_ID", "0").strip() or 0)
 
@@ -92,7 +94,7 @@ class Store:
 class NoteThreads:
     """Which private thread holds each player's notes, in data/note-threads.json.
 
-    Used when a player's DMs are closed. One thread per player per server, reused for every note."""
+    One thread per player per server, reused for every note."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -295,7 +297,7 @@ class WhisperModal(discord.ui.Modal):
         item = {
             "kind": "whisper",
             "target_id": self.player.id,
-            "channel_id": self.channel.id,       # where the private notes thread goes if DMs are closed
+            "channel_id": self.channel.id,       # where their notes thread is made, if NOTES_CHANNEL_ID isn't set
             "guild_id": interaction.guild_id,
             "content": self.text.value,
             "files": [],
@@ -490,9 +492,9 @@ class GMBot(discord.Client):
     # ------------------------------------------------------------ whispers
 
     async def send_whisper(self, item: dict, blobs: list[tuple[str, bytes]]) -> str:
-        """DM the note to the player, or post it in their private notes thread if their DMs are closed.
+        """Post the note in the player's private notes thread, where they can reply and the GM sees it all.
 
-        Returns a one-line report for the GM. Raises WhisperFailed if neither worked.
+        Returns a one-line report for the GM. Raises WhisperFailed if it can't be delivered.
         Other discord.HTTPExceptions (Discord having trouble) pass through, so a scheduled
         whisper gets retried."""
         guild = self.get_guild(item["guild_id"])
@@ -504,13 +506,9 @@ class GMBot(discord.Client):
             raise WhisperFailed(f"<@{item['target_id']}> isn't in the server any more") from None
         content = item["content"]
 
-        try:
-            await member.send(content or None, files=as_files(blobs))
-            how = "sent by DM"
-        except discord.Forbidden:
-            thread = await self.notes_thread(guild, member, item)
-            await thread.send(content or None, files=as_files(blobs))
-            how = f"their DMs are closed, so I posted it in their private thread {thread.mention}"
+        thread = await self.notes_thread(guild, member, item)
+        await thread.send(content or None, files=as_files(blobs))
+        how = f"posted in {thread.mention}"
 
         log.info("Whispered to %s (%s)", member, how)
         problem = await self.log_whisper(member, how, content, blobs)
@@ -528,38 +526,38 @@ class GMBot(discord.Client):
             except discord.NotFound:
                 thread = None
             except discord.Forbidden:
-                raise WhisperFailed("their DMs are closed, and I can't open their private notes thread "
-                                    f"<#{thread_id}> any more") from None
+                raise WhisperFailed(f"I can't open their private notes thread <#{thread_id}> any more") from None
 
         if thread is None:
             try:
-                channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
+                channel_id = NOTES_CHANNEL_ID or item["channel_id"]
+                channel = self.get_channel(channel_id) or await self.fetch_channel(channel_id)
             except (discord.NotFound, discord.Forbidden):
                 channel = None
             parent = note_parent(channel)
             if parent is None:
-                raise WhisperFailed("their DMs are closed, and I can only make a private thread for them "
-                                    "in a text channel. Try again with a text channel as `channel`")
+                raise WhisperFailed("I can only make their private notes thread in a text channel. "
+                                    "Set NOTES_CHANNEL_ID in .env, or use /whisper in a text channel")
             if not parent.permissions_for(member).view_channel:
-                raise WhisperFailed(f"their DMs are closed, and they can't see {parent.mention}, "
-                                    "so I can't make a private thread for them there. Pick another `channel`")
+                raise WhisperFailed(f"they can't see {parent.mention}, so I can't make their private notes "
+                                    "thread there. Give them access, or use a channel they can see")
             try:
                 thread = await parent.create_thread(
-                    name=f"{member.display_name} · notes"[:100], type=discord.ChannelType.private_thread,
+                    name=f"GM Notes - {member.display_name}"[:100], type=discord.ChannelType.private_thread,
                     invitable=False, auto_archive_duration=10080)
             except discord.Forbidden:
-                raise WhisperFailed(f"their DMs are closed, and I don't have permission to create private "
-                                    f"threads in {parent.mention} (I need Create Private Threads)") from None
+                raise WhisperFailed(f"I don't have permission to create private threads in {parent.mention} "
+                                    "(I need Create Private Threads)") from None
             self.note_threads.set(guild.id, member.id, thread.id)
-            await thread.send(f"{member.mention}, notes from the GM will appear here, because your DMs "
-                              f"are closed. Only you and the GM can see this thread.")
+            await thread.send(f"{member.mention}, notes from the GM will appear here, and you can reply here too. "
+                              f"Only you and the GM can see this thread.")
 
         try:
             if thread.archived:
                 await thread.edit(archived=False)
             await thread.add_user(member)
         except discord.Forbidden:
-            raise WhisperFailed(f"their DMs are closed, and I couldn't reopen their private notes thread "
+            raise WhisperFailed(f"I couldn't reopen their private notes thread "
                                 f"{thread.mention} (I need Manage Threads)") from None
         try:
             await thread.add_user(discord.Object(item["created_by"]))     # so the GM sees it in their list
@@ -603,18 +601,15 @@ async def say(interaction: discord.Interaction, channel: Channel | None = None,
 
 
 @bot.tree.command(name="whisper", description="Send one player a secret note, now or later")
-@app_commands.describe(
-    player="Who gets the note",
-    channel="Only used if their DMs are closed: where to make their private notes thread (default: here)",
-    attachment="A file or image to include")
+@app_commands.describe(player="Who gets the note", attachment="A file or image to include")
 @app_commands.default_permissions(manage_guild=True)
 @app_commands.guild_only()
-async def whisper(interaction: discord.Interaction, player: discord.Member, channel: Channel | None = None,
+async def whisper(interaction: discord.Interaction, player: discord.Member,
                   attachment: discord.Attachment | None = None):
     if player.bot:
         await interaction.response.send_message("Bots can't receive whispers.", ephemeral=True)
         return
-    await interaction.response.send_modal(WhisperModal(player, channel or interaction.channel, attachment))
+    await interaction.response.send_modal(WhisperModal(player, interaction.channel, attachment))
 
 
 schedule = app_commands.Group(name="schedule", description="Schedule messages, and see or change them",
@@ -666,7 +661,7 @@ async def schedule_list(interaction: discord.Interaction):
 
 @schedule.command(name="edit", description="Change the time, text, channel or file of a scheduled message")
 @app_commands.describe(number="Which message",
-                       channel="Move it to another channel (for a whisper: where its private thread goes)",
+                       channel="Move it to another channel",
                        attachment="Replace its file with this one")
 @app_commands.autocomplete(number=number_autocomplete)
 async def schedule_edit(interaction: discord.Interaction, number: int, channel: Channel | None = None,

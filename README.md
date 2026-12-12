@@ -7,7 +7,7 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | Command | What it does |
 |---|---|
 | `/say [channel] [attachment]` | Opens a box for your message and posts it right away. |
-| `/whisper <player> [channel] [attachment]` | A secret note to one player. Leave **When** blank to send it now, or fill it in to schedule it. See [Whispers](#whispers). |
+| `/whisper <player> [attachment]` | A secret note to one player. Leave **When** blank to send it now, or fill it in to schedule it. See [Whispers](#whispers). |
 | `/schedule new [channel] [attachment]` | Opens a box for the time and the message. |
 | `/schedule list` | Lists what's waiting to be sent. Only you see the list. |
 | `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
@@ -21,9 +21,11 @@ You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`
 
 `/whisper` sends one player a note that nobody else can see, or even tell exists.
 
-- **By DM first.** The bot sends your message as is, with nothing added, to the player's DMs.
-- **If their DMs are closed,** the bot opens a **private thread** for that player, named like "Thorin · notes", and posts the note there. Only that player, you and the bot are in it. Creating a private thread leaves nothing in the channel, so other players see no trace. Later notes to the same player go into the same thread. The thread is made in the `channel` you pick, or in the channel you typed the command in, so pick one the player can see. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
-- **Afterwards** the bot DMs you how the note went out, like every other confirmation.
+- **Each player gets a private notes thread,** named like "GM Notes - Thorin". Only that player, you and the bot are in it. The first whisper creates it and @mentions the player. Every later whisper to them goes into the same thread, exactly as you wrote it, with nothing added. Creating a private thread leaves nothing in the channel, so other players see no trace.
+- **Players reply in their thread,** so the whole exchange stays together and you never get a reply without its context. Answer by typing there yourself, or with `/whisper` if you want the reply to come from the bot.
+- **Where the threads live:** set `NOTES_CHANNEL_ID` in `.env` to a channel every player can see, for example #notes. If it isn't set, a player's thread is made in the channel where you first whisper to them. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
+- **Notifications:** after the first note, whether a new note notifies someone depends on their notification settings for the thread. Ask players to set their notes thread to **All Messages** (right-click the thread → Notification Settings), and do the same for yourself on each player's thread.
+- **Afterwards** the bot DMs you a link to the note, like every other confirmation.
 - **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
 - Scheduled whispers show up in `/schedule list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
 
@@ -37,7 +39,7 @@ Only people with **Manage Server** permission can see the commands. You can chan
 
 1. Go to https://discord.com/developers/applications and choose **New Application**. Give it the name players should see.
 2. Under **Bot**, click **Reset Token**, then copy the token. You can also set the avatar here.
-3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Mention Everyone. (The thread permissions are for whispers to players whose DMs are closed. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
+3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Mention Everyone. (The thread permissions are for whispers. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
 4. Double-click `install-service.bat` and accept the admin prompt. The first time, it opens `.env` in Notepad. Paste the token, and set `GUILD_ID` to your server's ID: turn on Developer Mode, right-click the server icon and choose Copy Server ID. Check `TIMEZONE` too. Save the file.
 5. Double-click `install-service.bat` again. It installs everything and starts the service, which takes a minute or two the first time:
    - an all-users Python 3.12, through winget. Services can't use the Microsoft Store Python.
