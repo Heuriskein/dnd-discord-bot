@@ -1,0 +1,27 @@
+<!-- WinSW config: runs bot.py as the Windows service "gmbot". install-service.ps1 sets it up. -->
+<service>
+  <id>gmbot</id>
+  <name>GM Discord Bot</name>
+  <description>Posts the GM's messages and scheduled messages to Discord.</description>
+
+  <executable>%BASE%\.venv\Scripts\python.exe</executable>
+  <arguments>-u "%BASE%\bot.py"</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <!-- If it crashes or can't reach Discord (e.g. network not up yet at boot), try again. -->
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="2 min"/>
+  <onfailure action="restart" delay="10 min"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>15 sec</stoptimeout>
+
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>1024</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>
