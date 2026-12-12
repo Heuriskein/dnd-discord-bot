@@ -46,6 +46,7 @@ Option: a `reveal_only:True` flag that skips DMs and always uses the button.
 - Scheduled whispers go in the existing `data/schedule.json` with `"kind": "whisper"` and `"target_ids": [<user ids>]`. `channel_id` is still saved, as the place the Reveal fallback gets posted.
 - Revealed notes need to outlive the send: keep them in `data/whispers.json` (`{id, target_ids, content, files, created_at}`). Files go in `data/files/`.
 - Reveal buttons must keep working after a restart. Use a `discord.ui.DynamicItem` button with `custom_id` `whisper:<id>`, registered once in `setup_hook` (`self.add_dynamic_items(...)`), so one registration handles every note.
+- **The current permission check blocks the Reveal button:** `GMTree.interaction_check` rejects every interaction from users not on `ALLOWED_USER_IDS` when that list is set, and that includes button clicks, so players couldn't press Reveal. Limit the check to application commands, or let `whisper:` custom IDs through. See [NPC voices](npc-voices.md), which needs the same fix.
 - Expiry: keep notes until the GM deletes the Reveal message, or add a `/whisper cleanup` that drops notes older than N days. Ephemeral replies can be revealed again, so a note shouldn't be deleted after the first click.
 
 ## Code changes, roughly
