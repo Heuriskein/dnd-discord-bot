@@ -1,6 +1,6 @@
 # Checks: dice, D&D Beyond characters, and text that depends on a roll
 
-**Status:** **Building.** `/roll` is built. `/character`, `/check` and the D&D Beyond fetch are next. Back to the [ideas index](../ideas.md).
+**Status:** **Building.** `/roll` and `/character` (with the D&D Beyond fetch) are built. `/check` is next. Back to the [ideas index](../ideas.md).
 
 The GM sets up an ability check for a player in advance: the skill, the DC, and what happens on a success and on a failure. The bot rolls it, or asks the player to, and posts the matching text. Each player's modifiers come from their D&D Beyond character.
 
@@ -34,6 +34,13 @@ The [`d20`](https://pypi.org/project/d20/) library (MIT). It's Avrae's dice engi
 **Built:** `/roll <dice> [label] [secret] [channel]`, in `dice.py` (tested in `tests/test_dice.py`) and `bot.py`. It's posted as *"🎲 **Goblin attack**: 1d20 (14) + 5 = **19**"*, with mentions off. **Players can use it too.** The GM's rolls are **secret by default** (GM's decision: leaking a roll costs more than not sharing one), and come only to the GM, as an ephemeral reply, unless `secret:False`. Players' rolls are public by default, posted as a reply to their own command so Discord shows who rolled (a player can't post text that looks like the GM's), and secret with `secret:True`. Only the GM can pick a `channel`. "GM" means on `ALLOWED_USER_IDS` if set, otherwise Manage Server (`is_gm`). `/roll` is in `PLAYER_COMMANDS`, which `GMTree.interaction_check` lets through. When posted in another channel, the GM also gets the roll by DM. When a roll with every die shown would go over 2000 characters, only the dice typed and the total are shown.
 
 ## Characters
+
+**Built** in `character.py` and `bot.py`, tested in `tests/test_character.py` against a real public character (`tests/fixtures/ddb-5208137.json`, trimmed). Differences from the plan below:
+- **The endpoint works** (checked 2026-12-12). It returns `{"success": true, "data": {...}}`.
+- **Item ids are only unique per kind of item** (armor 12 and weapon 12 both exist), so item modifiers are matched on `componentId` + `componentTypeId` against the item's `definition.id` + `definition.entityTypeId`.
+- **`characterValues` also holds custom names (typeId 8) and notes (9).** Only the typeIds for skill and save adjustments (23–27, 38–41, taken from community tools and still unchecked) trigger the "manual adjustments" warning. The bot doesn't apply them.
+- **Campaign Only characters:** an optional `DDB_COBALT_SESSION` in `.env` (the GM's D&D Beyond login cookie) is traded at `auth-service.dndbeyond.com/v1/cobalt-token` for a short-lived bearer token, so the bot reads characters as the GM. D&D Beyond has no personal access tokens. **Not yet tested** with a real cookie.
+- `/character` replies are ephemeral (lookups, like `/schedule list`), not DMs.
 
 ### Linking
 

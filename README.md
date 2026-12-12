@@ -12,6 +12,11 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/schedule list` | Lists what's waiting to be sent. Only you see the list. |
 | `/schedule edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
 | `/schedule cancel <number>` | Deletes the message without sending it. |
+| `/character link <player> <url>` | Links a player to their D&D Beyond character and shows you the modifiers it works out. See [Characters](#characters). |
+| `/character show <player>` | Shows a player's modifiers. |
+| `/character set <player> <stat> <value>` | Sets one modifier by hand, e.g. `perception +7`. It wins over D&D Beyond. `clear` removes it. |
+| `/character refresh [player]` | Reads characters from D&D Beyond again, e.g. after a level-up. Without a player, everyone. |
+| `/character unlink <player>` | Forgets a player's character. |
 | `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
 
 If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
@@ -37,6 +42,44 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 
 - **Dice:** `1d20+5`, `8d6`, `2d20kh1+3` (advantage: keep the highest), `2d20kl1` (disadvantage: keep the lowest), `4d6kh3`, `1d8+1d6+3`. A 20 or a 1 on a die is shown in bold, and dice that were dropped are crossed out. Up to 1000 dice in one roll.
 - **`channel`** (GM only, with `secret:False`): post the roll somewhere else. The bot then DMs you the roll too, since you won't see it where you are. If you pick a channel but leave the roll secret, nothing is posted, and the reply says so. Players' rolls always go in the channel they type in.
+
+## Characters
+
+The bot keeps each player's modifiers (ability checks, saves, skills and initiative) so that checks can use them. Only you can use `/character`, and its replies are visible only to you.
+
+**Link each player once:** `/character link player:@Thorin url:https://www.dndbeyond.com/characters/12345678`. Copy the link from the character's page on D&D Beyond. The bot reads the sheet and shows you a table of what it worked out: P marks proficiency, E expertise, ½ half proficiency (Jack of All Trades). **Check it against the sheet.** It adds up race, class, background, feats and equipped (and attuned) magic items. Unusual features may come out wrong, and it doesn't read manual adjustments made on D&D Beyond (it warns you if the sheet has any).
+
+**Fix anything wrong by hand:** `/character set player:@Thorin stat:Perception value:+7`. A value set by hand is marked ✱ and always wins, even after a refresh. `value:clear` goes back to D&D Beyond's number. You can also skip D&D Beyond entirely and set every value by hand.
+
+**After a level-up,** run `/character refresh`. Without a player it refreshes everyone, and tells you what changed. Values set by hand are kept. Linking a player to a *different* character clears them.
+
+### Which characters the bot can read
+
+D&D Beyond has no official way for other programs to read characters. The bot uses the same unofficial address D&D Beyond's own site uses. It could stop working if D&D Beyond changes its site. If that happens, values set by hand still work.
+
+- **Public characters** work with no setup. On D&D Beyond: open the character → **Home → Character Settings → Character Privacy → Public**.
+- **Characters in your campaign, without making them Public:** give the bot your D&D Beyond login cookie. Then it reads characters as you, so anything you can see as the campaign's DM works, including **Campaign Only** characters.
+  1. Log in to dndbeyond.com in your browser.
+  2. Press F12. In Chrome or Edge, go to **Application → Cookies → https://www.dndbeyond.com**. In Firefox, go to **Storage → Cookies**.
+  3. Find **CobaltSession** and copy its Value.
+  4. In `.env`, set `DDB_COBALT_SESSION=` to it, then run `Restart-Service gmbot` from an admin PowerShell.
+
+  **This cookie is your whole D&D Beyond login**, not a limited key: anyone who has it is logged in as you. Keep `.env` private, as you already do for the bot token, and never paste it into Discord or a chat.
+
+  The cookie is in the browser's developer tools because it's marked HttpOnly: typing `document.cookie` in the console won't show it.
+
+#### When the cookie expires
+
+The cookie stops working when you log out of D&D Beyond, and after a while even if you don't. `/character link` and `/character refresh` then answer *"D&D Beyond didn't accept DDB_COBALT_SESSION in .env. It has probably expired…"*.
+
+**Only those two commands need it.** Everything else uses the values the bot already saved, including rolls and checks, so an expired cookie never stops a game. Players keep the values from their last refresh until you renew it.
+
+To renew it:
+1. Log in to dndbeyond.com again if you were logged out.
+2. Copy **CobaltSession** again, the same way as above (F12 → Application or Storage → Cookies → https://www.dndbeyond.com).
+3. Replace the old value after `DDB_COBALT_SESSION=` in `.env` and save.
+4. Run `Restart-Service gmbot` from an admin PowerShell. The bot reads `.env` only when it starts.
+5. Run `/character refresh` to check it works.
 
 ## Whispers
 

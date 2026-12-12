@@ -10,6 +10,7 @@ that in Server Settings > Integrations):
   /schedule cancel <number>
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
                                             default, players' rolls are public by default
+  /character link|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
 """
 import io
 import json
@@ -27,6 +28,7 @@ from discord import app_commands
 from discord.ext import tasks
 from dotenv import load_dotenv
 
+import character as chars
 from dice import BadDice, roll as roll_dice, roll_line
 from timeparse import parse_when
 
@@ -43,6 +45,8 @@ MAX_LATE = timedelta(minutes=int(os.getenv("MAX_LATE_MINUTES", "30").strip() or 
 NOTES_CHANNEL_ID = int(os.getenv("NOTES_CHANNEL_ID", "0").strip() or 0)
 # Optional private channel where every whisper is copied, so the GM has a record.
 GM_LOG_CHANNEL_ID = int(os.getenv("GM_LOG_CHANNEL_ID", "0").strip() or 0)
+# Optional: the GM's D&D Beyond login cookie, to read their campaign's characters that aren't Public.
+DDB_COBALT_SESSION = os.getenv("DDB_COBALT_SESSION", "").strip()
 
 DATA = ROOT / "data"
 FILES = DATA / "files"
@@ -428,6 +432,7 @@ class GMBot(discord.Client):
         self.tree = GMTree(self)
         self.store = Store(DATA / "schedule.json")
         self.note_threads = NoteThreads(DATA / "note-threads.json")
+        self.characters = chars.Characters(DATA / "characters.json")
         self.sending: set[int] = set()
 
     async def setup_hook(self):
@@ -760,6 +765,136 @@ async def schedule_cancel(interaction: discord.Interaction, number: int):
         await interaction.response.send_message(f"There's no scheduled message #{number}.", ephemeral=True)
         return
     await report_privately(interaction, f"Cancelled #{number}. Its text was:\n```\n{item['content'][:1800]}\n```")
+
+
+# ---------------------------------------------------------------- /character
+
+character = app_commands.Group(name="character", description="Each player's modifiers, from D&D Beyond or set by hand",
+                               default_permissions=gm_only, guild_only=True)
+bot.tree.add_command(character)
+
+
+async def stat_autocomplete(interaction: discord.Interaction, current: str):
+    current = current.lower()
+    return [app_commands.Choice(name=name, value=key) for key, name in chars.STATS.items()
+            if current in name.lower() or current in key][:25]
+
+
+def stat_key(text: str) -> str | None:
+    """A stat from autocomplete (its key) or typed by hand ("Sleight of Hand", "wis save")."""
+    text = " ".join(text.lower().replace("-", " ").split())
+    for key, name in chars.STATS.items():
+        if text in (key.replace("-", " "), name.lower()):
+            return key
+    for a in chars.ABILITIES:
+        if text in (chars.SHORT[a].lower(), f"{chars.SHORT[a].lower()} save"):
+            return a if not text.endswith("save") else f"{a}-save"
+    return None
+
+
+async def fetch_and_store(guild_id: int, player: discord.Member, ddb_id: int) -> dict:
+    data = await chars.fetch_ddb(ddb_id, DDB_COBALT_SESSION)
+    return bot.characters.link(guild_id, player.id, ddb_id, chars.compute(data))
+
+
+@character.command(name="link", description="Link a player to their D&D Beyond character and read its modifiers")
+@app_commands.describe(player="Whose character it is",
+                       url="The character's D&D Beyond link, e.g. https://www.dndbeyond.com/characters/12345678")
+async def character_link(interaction: discord.Interaction, player: discord.Member, url: str):
+    ddb_id = chars.parse_ddb_id(url)
+    if ddb_id is None:
+        await interaction.response.send_message(
+            "That isn't a D&D Beyond character link. Open the character on D&D Beyond and copy the address: "
+            "it looks like `https://www.dndbeyond.com/characters/12345678`.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        entry = await fetch_and_store(interaction.guild_id, player, ddb_id)
+    except chars.FetchFailed as e:
+        await interaction.followup.send(f"Couldn't read {player.mention}'s character: {e}.", ephemeral=True)
+        return
+    await interaction.followup.send(
+        chars.sheet(entry, player.display_name) +
+        "\nCheck these against the sheet. Fix any that are wrong with `/character set`.", ephemeral=True)
+
+
+@character.command(name="show", description="Show a player's modifiers")
+@app_commands.describe(player="Whose character")
+async def character_show(interaction: discord.Interaction, player: discord.Member):
+    entry = bot.characters.get(interaction.guild_id, player.id)
+    if entry is None:
+        await interaction.response.send_message(
+            f"{player.mention} has no character yet. Use `/character link`, or `/character set` to type values in.",
+            ephemeral=True)
+        return
+    await interaction.response.send_message(chars.sheet(entry, player.display_name), ephemeral=True)
+
+
+@character.command(name="set", description="Set one of a player's modifiers by hand. It wins over D&D Beyond")
+@app_commands.describe(player="Whose character", stat="Which value, e.g. Perception or Wisdom save",
+                       value="The modifier, e.g. +5 or -1. Or clear, to go back to D&D Beyond's number")
+@app_commands.autocomplete(stat=stat_autocomplete)
+async def character_set(interaction: discord.Interaction, player: discord.Member, stat: str,
+                        value: app_commands.Range[str, 1, 10]):
+    key = stat_key(stat)
+    if key is None:
+        await interaction.response.send_message(f"I don't know the stat `{stat}`. Pick one from the list.",
+                                                ephemeral=True)
+        return
+    try:
+        number = chars.parse_value(value)
+    except ValueError as e:
+        await interaction.response.send_message(str(e), ephemeral=True)
+        return
+    entry = bot.characters.set_override(interaction.guild_id, player.id, key, number, player.display_name)
+    now = chars.value_of(entry, key)
+    if number is None:
+        what = (f"back to D&D Beyond's {now:+d}" if now is not None else "not set")
+        text = f"{player.display_name}'s {chars.STATS[key]} is {what}."
+    else:
+        text = f"{player.display_name}'s {chars.STATS[key]} is now {number:+d}, set by hand."
+    await interaction.response.send_message(text, ephemeral=True)
+
+
+@character.command(name="refresh", description="Read characters from D&D Beyond again, e.g. after a level-up")
+@app_commands.describe(player="Whose character (default: every linked character)")
+async def character_refresh(interaction: discord.Interaction, player: discord.Member | None = None):
+    if player:
+        entry = bot.characters.get(interaction.guild_id, player.id)
+        if not entry or not entry.get("ddb_id"):
+            await interaction.response.send_message(
+                f"{player.mention} isn't linked to D&D Beyond. Use `/character link`.", ephemeral=True)
+            return
+        targets = [(player.id, entry)]
+    else:
+        targets = [(uid, e) for uid, e in bot.characters.all_in(interaction.guild_id) if e.get("ddb_id")]
+        if not targets:
+            await interaction.response.send_message("Nobody is linked to D&D Beyond yet.", ephemeral=True)
+            return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    lines = []
+    for uid, entry in targets:
+        member = interaction.guild.get_member(uid) or discord.Object(uid)
+        name = getattr(member, "display_name", f"<@{uid}>")
+        try:
+            data = await chars.fetch_ddb(entry["ddb_id"], DDB_COBALT_SESSION)
+        except chars.FetchFailed as e:
+            lines.append(f"⚠ {name}: {e}.")
+            continue
+        new = bot.characters.link(interaction.guild_id, uid, entry["ddb_id"], chars.compute(data))
+        changed = [chars.STATS[k] for k, v in new["values"].items() if entry.get("values", {}).get(k) != v]
+        what = f"changed: {', '.join(changed)}" if changed else "no changes"
+        lines.append(f"✓ {name} ({new['name']}, level {new['level']}): {what}.")
+    await interaction.followup.send("\n".join(lines)[:MAX_LEN], ephemeral=True)
+
+
+@character.command(name="unlink", description="Forget a player's character and any values set by hand")
+@app_commands.describe(player="Whose character")
+async def character_unlink(interaction: discord.Interaction, player: discord.Member):
+    entry = bot.characters.unlink(interaction.guild_id, player.id)
+    text = (f"Forgot {player.display_name}'s character ({entry['name']})." if entry
+            else f"{player.mention} had no character.")
+    await interaction.response.send_message(text, ephemeral=True)
 
 
 if __name__ == "__main__":
