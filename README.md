@@ -18,7 +18,7 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 | `/character set <player> <stat> <value>` | Sets one modifier by hand, e.g. `perception +7`. It wins over D&D Beyond. `clear` removes it. |
 | `/character refresh [player]` | Reads characters from D&D Beyond again, e.g. after a level-up. Without a player, everyone. |
 | `/character unlink <player>` | Forgets a player's character. |
-| `/check <skill> [player] [roll] [secret]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. See [Checks](#checks). |
+| `/check <skill> [player] [roll] [secret] [everyone]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. You can roll for one player, or for everyone at once. See [Checks](#checks). |
 | `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
 
 If you leave out the channel, the message goes to the channel you typed the command in. Confirmations such as "Posted", "Scheduled" and "Cancelled" come to you by DM, so the channel stays clear. Problems, and `/schedule list`, appear in the channel as replies only you can see. If your DMs are closed, confirmations appear that way too. The text box keeps line breaks, Markdown, `@everyone`, role mentions and emoji, up to 2000 characters.
@@ -53,6 +53,14 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 
 - **`secret`** works exactly as in `/roll`. Unset, your checks are secret (only you see them) and players' checks are public. Players' public checks are a reply to their command, so Discord shows who rolled. Yours are posted as the bot.
 - **`roll`:** advantage or disadvantage. Both dice are shown, with the dropped one crossed out.
+- **`everyone:True`** (GM only) rolls every linked character at once and lists them highest first. It's for "does anyone notice?":
+
+  > 🎲 **Perception**, everyone:
+  > **21** · Nina Wildbranch: 1d20 (18) + 3
+  > **14** · Finian Goodbarrel: 1d20 (11) + 3
+  > **10** · Nixy Thrumdazzle: 1d20 (9) + 1
+
+  Like your other checks, it's secret unless you set `secret:False`. A character linked to two players is rolled once. A character without a value for that skill is listed at the end.
 
 A natural 20 or 1 shows in bold. The roll uses the character's current value, including anything set by hand.
 

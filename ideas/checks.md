@@ -156,14 +156,21 @@ Numbers get autocomplete, as `/schedule` does. Stored in `data/checks.json`: `ne
 2. **`/character`** with manual `set` and `show` only, then `/check` in all three modes, using manual values. Usable end to end with no D&D Beyond.
 3. **D&D Beyond fetch:** check the endpoint, save fixtures, write the calculator with tests, add `link` and `refresh`.
 
-## Later
+## Built after the split
 
-- **Group checks:** one button per player, or *"everyone roll Perception"*, each player getting their own result text, or one result if half the group succeeds.
+- **`/check <skill> everyone:True`** (GM only): rolls every linked character at once, highest first, for "does anyone notice?". Secret by default like the GM's other rolls. A D&D Beyond character linked to two players is rolled once. Characters with no value for the skill are listed at the end. (`checks.group_check`.)
+- **`/character list`:** every character and its player, flagging a character linked to more than one player.
+
+## Future ideas (probably never)
+
+The GM's view: these are unlikely to be built. Kept so the thinking isn't lost. Most need text that depends on a roll, so they'd belong to [scenes](scenes.md#checks-in-scenes).
+
+- **Group checks with per-player text:** each player gets their own result text, or one result if half the group succeeds.
 - **Contested checks:** player vs. player, or player vs. an NPC modifier the GM gives.
 - **Scheduled checks** through `/schedule`.
-- **Several tiers:** extra text for beating the DC by 5 or more, or for failing by 5 or more.
+- **Tiers:** extra text for beating the DC by 5 or more, or for failing by 5 or more.
 - **Saving throws with damage:** *"DEX save DC 14, 3d6 fire, half on success"*.
-- **Scenes:** an outcome can be a check. `open | check: investigation 14` with success and failure texts in place of one text. See [scenes](scenes.md).
+- **Applying D&D Beyond's manual adjustments** (`characterValues`) rather than only warning about them. Needs a sheet with a manual adjustment to see how it's stored.
 
 ## Related
 

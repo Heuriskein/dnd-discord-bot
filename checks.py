@@ -79,6 +79,25 @@ def quick_line(name: str, skill: str, modifier: int, mode: str = "normal") -> st
     return f"🎲 **{name}** · {STATS[skill]}{extra}: {r.detail} = **{r.total}**"
 
 
+def group_check(characters: list[tuple[str, int | None]], skill: str, mode: str = "normal") -> str:
+    """/check everyone: roll each character, highest first. characters: (name, modifier or None).
+
+    "🎲 **Perception**, everyone:" then one line per character. Those with no value come last."""
+    rolled, missing = [], []
+    for name, modifier in characters:
+        if modifier is None:
+            missing.append(name)
+        else:
+            rolled.append((dice.roll(dice.check_expression(modifier, mode)), name))
+    rolled.sort(key=lambda x: -x[0].total)
+    extra = f" ({ROLLS[mode]})" if ROLLS[mode] else ""
+    lines = [f"🎲 **{STATS[skill]}**{extra}, everyone:"]
+    lines += [f"**{r.total}** · {name}: {r.detail}" for r, name in rolled]
+    if missing:
+        lines.append(f"-# No {STATS[skill]} value: {', '.join(missing)}")
+    return "\n".join(lines)
+
+
 def resolve(item: dict, modifier: int, player_name: str) -> Result:
     """Roll the check. Success means the total meets or beats the DC (no automatic success on a 20)."""
     r = dice.roll(dice.check_expression(modifier, item["roll"]))

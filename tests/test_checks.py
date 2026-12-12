@@ -283,6 +283,29 @@ class BotCheckTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(expected, i.response.send_message.call_args.args[0])
                 self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
 
+    async def test_everyone_highest_first_once_per_character(self):
+        self.characters.set_override(GUILD, 20, "perception", 0, "Nina")
+        self.characters.link(GUILD, 21, 555, {"name": "Vesk", "values": {"perception": 3}})
+        self.characters.link(GUILD, 22, 555, {"name": "Vesk", "values": {"perception": 3}})   # linked twice
+        self.characters.set_override(GUILD, 23, "stealth", 2, "Pip")                         # no Perception
+        i = self.command(GM)
+        with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 18, 4):
+            await gmbot.quick_check.callback(i, "Perception", everyone=True)
+        args, kw = i.response.send_message.call_args
+        self.assertTrue(kw["ephemeral"])
+        lines = args[0].split("\n")
+        self.assertEqual(lines[0], "🎲 **Perception**, everyone:")
+        # rolled in name order (Nina 10, Pip skipped, Thorin 18, Vesk 4), shown highest first
+        self.assertEqual(lines[1:4], ["**23** · Thorin: 1d20 (18) + 5",
+                                      "**10** · Nina: 1d20 (10)",
+                                      "**7** · Vesk: 1d20 (4) + 3"])
+        self.assertEqual(lines[4], "-# No Perception value: Pip")
+
+    async def test_everyone_is_gm_only(self):
+        i = self.command(PLAYER)
+        await self.quick(i, "Perception", everyone=True, gm=False)
+        self.assertIn("Only the GM", i.response.send_message.call_args.args[0])
+
     async def test_unknown_skill(self):
         i = self.command(PLAYER)
         await self.quick(i, "Luck", gm=False)

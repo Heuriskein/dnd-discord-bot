@@ -11,7 +11,7 @@ that in Server Settings > Integrations):
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
                                             default, players' rolls are public by default
   /character link|list|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
-  /check <skill> [player] [roll] [secret]   roll a skill or save with a character's modifier. For everyone,
+  /check <skill> [player] [roll] [secret] [everyone]   roll a skill or save with a character's modifier. For everyone,
                                             with the same secret rule as /roll
 """
 import io
@@ -1047,25 +1047,41 @@ async def character_unlink(interaction: discord.Interaction, player: discord.Mem
 @app_commands.describe(skill="e.g. Perception, Wisdom save, Initiative",
                        player="GM only: whose character to roll for (default: yours)",
                        roll="Advantage or disadvantage (default: normal)",
-                       secret="True: only you see the roll. Default: secret for the GM, public for players")
+                       secret="True: only you see the roll. Default: secret for the GM, public for players",
+                       everyone="GM only: roll every linked character at once, highest first")
 @app_commands.autocomplete(skill=stat_autocomplete)
 @app_commands.choices(roll=[app_commands.Choice(name="Normal", value="normal"),
                             app_commands.Choice(name="Advantage", value="advantage"),
                             app_commands.Choice(name="Disadvantage", value="disadvantage")])
 @app_commands.guild_only()
 async def quick_check(interaction: discord.Interaction, skill: str, player: discord.Member | None = None,
-                      roll: str = "normal", secret: bool | None = None):
-    """Everyone can check. Players roll their own linked character. The GM can roll for any player."""
+                      roll: str = "normal", secret: bool | None = None, everyone: bool = False):
+    """Everyone can check. Players roll their own linked character. The GM can roll for any player, or for
+    everyone at once ("does anyone notice?")."""
     def no(text: str):
         return interaction.response.send_message(text, ephemeral=True)
 
     gm = is_gm(interaction)
     if player and player.id != interaction.user.id and not gm:
         return await no("You can only roll for your own character. Leave out `player`.")
+    if everyone and not gm:
+        return await no("Only the GM can roll for everyone.")
+    if everyone and player:
+        return await no("Pick a `player` or `everyone`, not both.")
     who = player or interaction.user
     key = stat_key(skill)
     if key is None:
         return await no(f"I don't know `{skill}`. Pick a skill, ability, save or Initiative from the list.")
+    if everyone:
+        entries, seen = [], set()
+        for _, entry in sorted(bot.characters.all_in(interaction.guild_id), key=lambda x: x[1].get("name", "")):
+            same = entry.get("ddb_id") or id(entry)       # a character linked to two players is rolled once
+            if same not in seen:
+                seen.add(same)
+                entries.append((entry.get("name", "?"), chars.value_of(entry, key)))
+        if not entries:
+            return await no("Nobody has a character yet. Use `/character link`.")
+        return await post_roll(interaction, checks.group_check(entries, key, roll)[:MAX_LEN], gm, secret)
     entry = bot.characters.get(interaction.guild_id, who.id)
     modifier = chars.value_of(entry, key) if entry else None
     if modifier is None:
