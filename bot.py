@@ -4,10 +4,12 @@ Slash commands (hidden from everyone without Manage Server, unless you change th
 Server Settings > Integrations):
   /say [channel] [attachment]                post now
   /schedule [channel] [attachment]           post later
+  /whisper <player> [channel] [attachment]   a secret note to one player, now or later
   /scheduled list                            what's waiting to go out
   /scheduled edit <number> [channel] [attachment]
   /scheduled cancel <number>
 """
+import io
 import json
 import logging
 import os
@@ -34,10 +36,13 @@ TZ = ZoneInfo(os.getenv("TIMEZONE", "America/Los_Angeles").strip())
 ALLOWED_USERS = {int(x) for x in re.split(r"[,\s]+", os.getenv("ALLOWED_USER_IDS", "").strip()) if x}
 # A message more than this late (e.g. the PC was off) is held back instead of posted. 0 = always post.
 MAX_LATE = timedelta(minutes=int(os.getenv("MAX_LATE_MINUTES", "30").strip() or 0))
+# Optional private channel where every whisper is copied, so the GM has a record.
+GM_LOG_CHANNEL_ID = int(os.getenv("GM_LOG_CHANNEL_ID", "0").strip() or 0)
 
 DATA = ROOT / "data"
 FILES = DATA / "files"
 MAX_LEN = 2000          # Discord's limit for a bot message
+NOTE_LEN = 1800         # whispers get a short header, so leave room for it
 CHECK_SECONDS = 15
 
 log = logging.getLogger("gmbot")
@@ -85,6 +90,25 @@ class Store:
         return sorted(self.items, key=lambda i: i["send_at"])
 
 
+class NoteThreads:
+    """Which private thread holds each player's notes, in data/note-threads.json.
+
+    Used when a player's DMs are closed. One thread per player per server, reused for every note."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.map: dict[str, int] = json.loads(path.read_text("utf-8")) if path.exists() else {}
+
+    def get(self, guild_id: int, user_id: int) -> int | None:
+        return self.map.get(f"{guild_id}:{user_id}")
+
+    def set(self, guild_id: int, user_id: int, thread_id: int) -> None:
+        self.map[f"{guild_id}:{user_id}"] = thread_id
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.map, indent=2), "utf-8")
+        os.replace(tmp, self.path)
+
+
 def delete_files(files: list[dict]) -> None:
     for f in files:
         (FILES / f["stored"]).unlink(missing_ok=True)
@@ -129,12 +153,41 @@ def cannot_post(channel, attachment: discord.Attachment | None) -> str | None:
     return None
 
 
-def message_box(default: str = "", required: bool = True) -> discord.ui.TextInput:
+def message_box(default: str = "", required: bool = True, max_length: int = MAX_LEN) -> discord.ui.TextInput:
     return discord.ui.TextInput(
         label="Message", style=discord.TextStyle.paragraph, default=default or None,
-        max_length=MAX_LEN, required=required,
+        max_length=max_length, required=required,
         placeholder="Exactly what the players will see. Markdown, @mentions and emoji work.",
     )
+
+
+def when_box(default: str = "", required: bool = True) -> discord.ui.TextInput:
+    hint = "fri 7pm · tomorrow 18:30 · 12/14 7:30pm · in 2h"
+    return discord.ui.TextInput(
+        label=f"When ({TZ.key})" if required else f"When ({TZ.key}). Blank = now",
+        default=default or None, max_length=60, required=required, placeholder=hint)
+
+
+def future_time(text: str) -> datetime:
+    """Parse a time the GM typed. ValueError (with a message for the GM) if it's bad or past."""
+    send_at = parse_when(text, TZ)
+    if send_at <= datetime.now(timezone.utc) + timedelta(seconds=5):
+        raise ValueError(f"{stamp(send_at)} has already passed.")
+    return send_at
+
+
+def target_of(item: dict) -> str:
+    """Where a scheduled item goes, for lists and reports."""
+    if item.get("kind") == "whisper":
+        return f"🤫 whisper to <@{item['target_id']}>"
+    return f"<#{item['channel_id']}>"
+
+
+def note_parent(channel) -> discord.TextChannel | None:
+    """The channel a private notes thread can be created in, if any."""
+    if isinstance(channel, discord.Thread):
+        channel = channel.parent
+    return channel if isinstance(channel, discord.TextChannel) else None
 
 
 # ---------------------------------------------------------------- modals
@@ -169,9 +222,7 @@ class ScheduleModal(discord.ui.Modal):
         super().__init__(title=title)
         self.channel_id, self.attachment, self.item_id = channel_id, attachment, item_id
         self.body_required = body_required
-        self.when = discord.ui.TextInput(
-            label=f"When ({TZ.key})", default=when_text or None, max_length=60,
-            placeholder="fri 7pm · tomorrow 18:30 · 12/14 7:30pm · in 2h")
+        self.when = when_box(when_text)
         self.text = message_box(body, required=body_required)
         self.add_item(self.when)
         self.add_item(self.text)
@@ -183,9 +234,7 @@ class ScheduleModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction):
         store: Store = interaction.client.store
         try:
-            send_at = parse_when(self.when.value, TZ)
-            if send_at <= datetime.now(timezone.utc) + timedelta(seconds=5):
-                raise ValueError(f"{stamp(send_at)} has already passed.")
+            send_at = future_time(self.when.value)
         except ValueError as e:
             await interaction.response.send_message(str(e), view=RetryView(self.again), ephemeral=True)
             return
@@ -223,8 +272,65 @@ class ScheduleModal(discord.ui.Modal):
             verb = "Updated"
 
         extra = f" with {len(item['files'])} file(s)" if item["files"] else ""
+        where = target_of(item) if item.get("kind") == "whisper" else f"in <#{self.channel_id}>"
         await interaction.followup.send(
-            f"{verb} **#{item['id']}** for {stamp(send_at)} in <#{self.channel_id}>{extra}.", ephemeral=True)
+            f"{verb} **#{item['id']}** for {stamp(send_at)}, {where}{extra}.", ephemeral=True)
+
+
+class WhisperModal(discord.ui.Modal):
+    """A secret note to one player. A blank When sends it now. A time schedules it."""
+
+    def __init__(self, player: discord.Member, channel, attachment: discord.Attachment | None,
+                 when_text: str = "", body: str = ""):
+        super().__init__(title=f"Whisper to {player.display_name}"[:45])
+        self.player, self.channel, self.attachment = player, channel, attachment
+        self.text = message_box(body, required=attachment is None, max_length=NOTE_LEN)
+        self.when = when_box(when_text, required=False)
+        self.add_item(self.text)
+        self.add_item(self.when)
+
+    def again(self) -> "WhisperModal":
+        return WhisperModal(self.player, self.channel, self.attachment, self.when.value, self.text.value)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        bot: GMBot = interaction.client
+        item = {
+            "kind": "whisper",
+            "target_id": self.player.id,
+            "channel_id": self.channel.id,       # where the private notes thread goes if DMs are closed
+            "guild_id": interaction.guild_id,
+            "content": self.text.value,
+            "files": [],
+            "created_by": interaction.user.id,
+        }
+
+        if self.when.value.strip():
+            try:
+                send_at = future_time(self.when.value)
+            except ValueError as e:
+                await interaction.response.send_message(str(e), view=RetryView(self.again), ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            if self.attachment:
+                item["files"] = [await keep_attachment(self.attachment)]
+            item["send_at"] = send_at.isoformat(timespec="seconds")
+            bot.store.add(item)
+            await interaction.followup.send(
+                f"Scheduled **#{item['id']}** for {stamp(send_at)}, {target_of(item)}. "
+                f"I'll DM you how it was delivered.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        blobs = [(self.attachment.filename, await self.attachment.read())] if self.attachment else []
+        try:
+            report = await bot.send_whisper(item, blobs)
+        except (WhisperFailed, discord.HTTPException) as e:
+            reason = e.text if isinstance(e, discord.HTTPException) else str(e)
+            await interaction.followup.send(
+                f"Couldn't whisper to {self.player.mention}: {reason}\nYour text:\n```\n{self.text.value}\n```",
+                ephemeral=True)
+            return
+        await interaction.followup.send(report, ephemeral=True)
 
 
 class RetryView(discord.ui.View):
@@ -257,6 +363,26 @@ class GMTree(app_commands.CommandTree):
             await interaction.response.send_message(text, ephemeral=True)
 
 
+class WhisperFailed(Exception):
+    """The note couldn't be delivered in any way. The message says why, for the GM."""
+
+
+def as_files(blobs: list[tuple[str, bytes]]) -> list[discord.File]:
+    """Fresh File objects. Each send needs its own, because sending consumes them."""
+    return [discord.File(io.BytesIO(data), filename=name) for name, data in blobs]
+
+
+async def send_note(dest, header: str, content: str, blobs: list[tuple[str, bytes]],
+                    mentions: discord.AllowedMentions | None = None):
+    """Send header + note as one message, or as two if together they're too long."""
+    kw = {"allowed_mentions": mentions} if mentions else {}
+    if len(header) + 1 + len(content) <= MAX_LEN:
+        await dest.send(f"{header}\n{content}", files=as_files(blobs), **kw)
+    else:
+        await dest.send(header, **kw)
+        await dest.send(content or None, files=as_files(blobs), **kw)
+
+
 class GMBot(discord.Client):
     def __init__(self):
         super().__init__(
@@ -265,6 +391,7 @@ class GMBot(discord.Client):
         )
         self.tree = GMTree(self)
         self.store = Store(DATA / "schedule.json")
+        self.note_threads = NoteThreads(DATA / "note-threads.json")
         self.sending: set[int] = set()
 
     async def setup_hook(self):
@@ -304,9 +431,15 @@ class GMBot(discord.Client):
         number = item["id"]
         self.sending.add(number)
         try:
-            channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
-            files = [discord.File(FILES / f["stored"], filename=f["filename"]) for f in item.get("files", [])]
-            await channel.send(item["content"] or None, files=files)
+            if item.get("kind") == "whisper":
+                blobs = [(f["filename"], (FILES / f["stored"]).read_bytes()) for f in item.get("files", [])]
+                await self.tell_gm(item, f"Scheduled whisper **#{number}**: " + await self.send_whisper(item, blobs))
+            else:
+                channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
+                files = [discord.File(FILES / f["stored"], filename=f["filename"]) for f in item.get("files", [])]
+                await channel.send(item["content"] or None, files=files)
+        except WhisperFailed as e:
+            await self.hold_back(item, str(e))
         except (discord.Forbidden, discord.NotFound, FileNotFoundError) as e:
             await self.hold_back(item, getattr(e, "text", None) or str(e))
         except (discord.HTTPException, OSError) as e:
@@ -324,7 +457,7 @@ class GMBot(discord.Client):
         log.warning("#%d not sent: %s", number, reason)
         item["error"] = reason
         self.store.save()
-        await self.tell_gm(item, f"Scheduled message **#{number}** for <#{item['channel_id']}> "
+        await self.tell_gm(item, f"Scheduled message **#{number}** ({target_of(item)}) "
                                  f"was not sent ({reason}): {preview(item['content'], 80)}\n"
                                  f"Pick a new time with `/scheduled edit {number}`, "
                                  f"or delete it with `/scheduled cancel {number}`.")
@@ -335,6 +468,97 @@ class GMBot(discord.Client):
             await user.send(text)
         except discord.HTTPException:
             pass
+
+    # ------------------------------------------------------------ whispers
+
+    async def send_whisper(self, item: dict, blobs: list[tuple[str, bytes]]) -> str:
+        """DM the note to the player, or post it in their private notes thread if their DMs are closed.
+
+        Returns a one-line report for the GM. Raises WhisperFailed if neither worked.
+        Other discord.HTTPExceptions (Discord having trouble) pass through, so a scheduled
+        whisper gets retried."""
+        guild = self.get_guild(item["guild_id"])
+        if guild is None:
+            raise WhisperFailed("I'm no longer in that server")
+        try:
+            member = guild.get_member(item["target_id"]) or await guild.fetch_member(item["target_id"])
+        except discord.NotFound:
+            raise WhisperFailed(f"<@{item['target_id']}> isn't in the server any more") from None
+        content = item["content"]
+
+        try:
+            await send_note(member, f"🤫 **A secret note from the GM** · {guild.name}", content, blobs)
+            how = "sent by DM"
+        except discord.Forbidden:
+            thread = await self.notes_thread(guild, member, item)
+            await send_note(thread, f"🤫 {member.mention}", content, blobs)
+            how = f"their DMs are closed, so I posted it in their private thread {thread.mention}"
+
+        log.info("Whispered to %s (%s)", member, how)
+        await self.log_whisper(member, how, content, blobs)
+        return f"{member.mention}: {how}."
+
+    async def notes_thread(self, guild: discord.Guild, member: discord.Member, item: dict) -> discord.Thread:
+        """The player's private notes thread, created on first use. Only they, the GM and the bot are in it.
+
+        Creating a private thread leaves no trace in the parent channel, so other players can't
+        tell a note exists. (Anyone with Manage Threads can still see private threads.)"""
+        thread = None
+        if thread_id := self.note_threads.get(guild.id, member.id):
+            try:
+                thread = guild.get_thread(thread_id) or await self.fetch_channel(thread_id)
+            except discord.NotFound:
+                thread = None
+            except discord.Forbidden:
+                raise WhisperFailed("their DMs are closed, and I can't open their private notes thread "
+                                    f"<#{thread_id}> any more") from None
+
+        if thread is None:
+            try:
+                channel = self.get_channel(item["channel_id"]) or await self.fetch_channel(item["channel_id"])
+            except (discord.NotFound, discord.Forbidden):
+                channel = None
+            parent = note_parent(channel)
+            if parent is None:
+                raise WhisperFailed("their DMs are closed, and I can only make a private thread for them "
+                                    "in a text channel. Try again with a text channel as `channel`")
+            if not parent.permissions_for(member).view_channel:
+                raise WhisperFailed(f"their DMs are closed, and they can't see {parent.mention}, "
+                                    "so I can't make a private thread for them there. Pick another `channel`")
+            try:
+                thread = await parent.create_thread(
+                    name=f"{member.display_name} · notes"[:100], type=discord.ChannelType.private_thread,
+                    invitable=False, auto_archive_duration=10080)
+            except discord.Forbidden:
+                raise WhisperFailed(f"their DMs are closed, and I don't have permission to create private "
+                                    f"threads in {parent.mention} (I need Create Private Threads)") from None
+            self.note_threads.set(guild.id, member.id, thread.id)
+            await thread.send(f"{member.mention}, notes from the GM will appear here, because your DMs "
+                              f"are closed. Only you and the GM can see this thread.")
+
+        try:
+            if thread.archived:
+                await thread.edit(archived=False)
+            await thread.add_user(member)
+        except discord.Forbidden:
+            raise WhisperFailed(f"their DMs are closed, and I couldn't reopen their private notes thread "
+                                f"{thread.mention} (I need Manage Threads)") from None
+        try:
+            await thread.add_user(discord.Object(item["created_by"]))     # so the GM sees it in their list
+        except discord.HTTPException:
+            pass
+        return thread
+
+    async def log_whisper(self, member: discord.Member, how: str, content: str, blobs):
+        """Copy the note to the GM log channel, if one is set."""
+        if not GM_LOG_CHANNEL_ID:
+            return
+        try:
+            channel = self.get_channel(GM_LOG_CHANNEL_ID) or await self.fetch_channel(GM_LOG_CHANNEL_ID)
+            await send_note(channel, f"🤫 **To {member.display_name}** ({how})", content, blobs,
+                            mentions=discord.AllowedMentions.none())
+        except discord.HTTPException as e:
+            log.warning("Couldn't copy a whisper to the GM log channel: %s", e)
 
 
 bot = GMBot()
@@ -367,6 +591,21 @@ async def schedule(interaction: discord.Interaction, channel: Channel | None = N
     await interaction.response.send_modal(ScheduleModal(target.id, attachment, body_required=attachment is None))
 
 
+@bot.tree.command(name="whisper", description="Send one player a secret note, now or later")
+@app_commands.describe(
+    player="Who gets the note",
+    channel="Only used if their DMs are closed: where to make their private notes thread (default: here)",
+    attachment="A file or image to include")
+@app_commands.default_permissions(manage_guild=True)
+@app_commands.guild_only()
+async def whisper(interaction: discord.Interaction, player: discord.Member, channel: Channel | None = None,
+                  attachment: discord.Attachment | None = None):
+    if player.bot:
+        await interaction.response.send_message("Bots can't receive whispers.", ephemeral=True)
+        return
+    await interaction.response.send_modal(WhisperModal(player, channel or interaction.channel, attachment))
+
+
 scheduled = app_commands.Group(name="scheduled", description="See and change scheduled messages",
                                default_permissions=gm_only, guild_only=True)
 bot.tree.add_command(scheduled)
@@ -378,7 +617,8 @@ async def number_autocomplete(interaction: discord.Interaction, current: str):
     for item in bot.store.pending():
         if current and current not in str(item["id"]) and current not in item["content"].lower():
             continue
-        label = f"#{item['id']} · {when_of(item).astimezone(TZ):%a %b %d %H:%M} · {preview(item['content'], 50)}"
+        hush = "🤫 " if item.get("kind") == "whisper" else ""
+        label = f"#{item['id']} · {when_of(item).astimezone(TZ):%a %b %d %H:%M} · {hush}{preview(item['content'], 50)}"
         choices.append(app_commands.Choice(name=label[:100], value=item["id"]))
     return choices[:25]
 
@@ -393,7 +633,7 @@ async def scheduled_list(interaction: discord.Interaction):
     for n, item in enumerate(items):
         files = f" · {len(item['files'])} file(s)" if item.get("files") else ""
         error = f"\n  ⚠ Not sent: {item['error']}" if item.get("error") else ""
-        line = (f"**#{item['id']}** · {stamp(when_of(item))} · <#{item['channel_id']}>{files}\n"
+        line = (f"**#{item['id']}** · {stamp(when_of(item))} · {target_of(item)}{files}\n"
                 f"  {preview(item['content'], 90) or '(no text)'}{error}")
         if sum(len(x) + 1 for x in lines) + len(line) > 1900:
             lines.append(f"…and {len(items) - n} more.")
@@ -403,7 +643,8 @@ async def scheduled_list(interaction: discord.Interaction):
 
 
 @scheduled.command(name="edit", description="Change the time, text, channel or file of a scheduled message")
-@app_commands.describe(number="Which message", channel="Move it to another channel",
+@app_commands.describe(number="Which message",
+                       channel="Move it to another channel (for a whisper: where its private thread goes)",
                        attachment="Replace its file with this one")
 @app_commands.autocomplete(number=number_autocomplete)
 async def scheduled_edit(interaction: discord.Interaction, number: int, channel: Channel | None = None,

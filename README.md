@@ -8,6 +8,7 @@ Posts messages as the bot, either right away or at a time you pick. Players see 
 |---|---|
 | `/say [channel] [attachment]` | Opens a box for your message and posts it right away. |
 | `/schedule [channel] [attachment]` | Opens a box for the time and the message. |
+| `/whisper <player> [channel] [attachment]` | A secret note to one player. Leave **When** blank to send it now, or fill it in to schedule it. See [Whispers](#whispers). |
 | `/scheduled list` | Lists what's waiting to be sent. Only you see the list. |
 | `/scheduled edit <number> [channel] [attachment]` | Change the time, text or channel, or replace the file. |
 | `/scheduled cancel <number>` | Deletes the message without sending it. |
@@ -16,13 +17,27 @@ If you leave out the channel, the message goes to the channel you typed the comm
 
 You can write the time like this: `fri 7pm`, `friday at 19:00`, `tomorrow 18:30`, `tonight 9pm`, `7pm` (the next 7pm), `12/14 7:30pm`, `dec 14 7pm`, `2026-12-14 19:30`, `in 2h 30m` or `+90m`. Times use the `TIMEZONE` from `.env`. After you schedule, the bot replies with a Discord timestamp, which shows in your own local time so you can check it.
 
+## Whispers
+
+`/whisper` sends one player a note that nobody else can see, or even tell exists.
+
+- **By DM first.** The note arrives in the player's DMs from the bot, headed "🤫 A secret note from the GM".
+- **If their DMs are closed,** the bot opens a **private thread** for that player, named like "Thorin · notes", and posts the note there. Only that player, you and the bot are in it. Creating a private thread leaves nothing in the channel, so other players see no trace. Later notes to the same player go into the same thread. The thread is made in the `channel` you pick, or in the channel you typed the command in, so pick one the player can see. (Anyone with **Manage Threads** can see every private thread, so don't give players that permission.)
+- **Afterwards** the bot tells you privately how the note went out. For a scheduled whisper, it tells you by DM.
+- **A record for you:** set `GM_LOG_CHANNEL_ID` in `.env` to a private channel only you can see, and every whisper is copied there. Get the ID by right-clicking the channel → Copy Channel ID, with Developer Mode on. Restart the service after changing `.env`.
+- Scheduled whispers show up in `/scheduled list` with 🤫. `edit` and `cancel` work on them as on any scheduled message.
+
+Notes are up to 1800 characters, plus one optional file.
+
+## Who can use it
+
 Only people with **Manage Server** permission can see the commands. You can change that under Server Settings → Integrations → your bot. To limit it to specific people, such as just you, see [Who can use the bot](docs/advanced-management.md#who-can-use-the-bot).
 
 ## One-time setup
 
 1. Go to https://discord.com/developers/applications and choose **New Application**. Give it the name players should see.
 2. Under **Bot**, click **Reset Token**, then copy the token. You can also set the avatar here.
-3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files, Mention Everyone. Open the URL it generates and add the bot to your server.
+3. Under **OAuth2 → URL Generator**, tick the scopes `bot` and `applications.commands`. Then tick these bot permissions: View Channels, Send Messages, Send Messages in Threads, Create Private Threads, Manage Threads, Embed Links, Attach Files, Mention Everyone. (The thread permissions are for whispers to players whose DMs are closed. If the bot is already in your server, see [Adding permissions later](#adding-permissions-later).) Open the URL it generates and add the bot to your server.
 4. Double-click `install-service.bat` and accept the admin prompt. The first time, it opens `.env` in Notepad. Paste the token, and set `GUILD_ID` to your server's ID: turn on Developer Mode, right-click the server icon and choose Copy Server ID. Check `TIMEZONE` too. Save the file.
 5. Double-click `install-service.bat` again. It installs everything and starts the service, which takes a minute or two the first time:
    - an all-users Python 3.12, through winget. Services can't use the Microsoft Store Python.
@@ -30,6 +45,20 @@ Only people with **Manage Server** permission can see the commands. You can chan
    - [WinSW](https://github.com/winsw/winsw), the wrapper that runs it as a service
 
    It finishes with "Service 'gmbot' is Running". The commands are then ready in your server.
+
+### Adding permissions later
+
+If you added the bot before a feature needed a new permission, run:
+
+```powershell
+.venv\Scripts\python invite_link.py
+```
+
+It opens an invite link in your browser, with every permission the bot needs already set, and copies the link to your clipboard too. The list is in `invite_link.py`. Open the link and click **Authorize**. Discord updates the bot's role in place, so the bot doesn't leave the server and nothing else changes. Don't build the link by hand in the URL Generator: it starts blank, and the bot's role gets exactly what's ticked, so anything you forget is removed.
+
+Or go to Server Settings → Roles → the bot's role and turn on just the missing permissions. That can't remove anything.
+
+Private channels also need the bot allowed in that channel's own permissions.
 
 ## Running as a Windows service
 
@@ -50,7 +79,7 @@ The bot sends scheduled messages only while the PC is on and awake. If it was of
 - If it's up to 30 minutes late, the message is posted right away.
 - If it's more than 30 minutes late, it isn't posted. The bot DMs you, and `/scheduled list` marks the message as missed. Give it a new time with `/scheduled edit`, which also re-arms it, or delete it with `/scheduled cancel`.
 
-Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always post, however late. Pending messages are saved in `data\schedule.json`, and attached files in `data\files\`, so restarts are safe.
+Change the cutoff with `MAX_LATE_MINUTES` in `.env`. Set it to `0` to always post, however late. Pending messages are saved in `data\schedule.json`, attached files in `data\files\`, and each player's whisper thread in `data\note-threads.json`, so restarts are safe.
 
 If a message can't be sent, for example because its channel was deleted or the bot lost permission, the bot DMs you. The message stays in `/scheduled list` with a warning. Fix the problem, then use `/scheduled edit` to send it again.
 

@@ -1,0 +1,151 @@
+"""Tests for whisper delivery: DM first, a private notes thread if DMs are closed.
+
+Discord is faked with mocks, so these run offline and never touch the real data/ folder.
+"""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import discord
+
+import bot as gmbot
+
+GUILD_ID, PLAYER_ID, GM_ID, CHANNEL_ID, THREAD_ID = 1, 2, 3, 4, 5
+
+
+def forbidden() -> discord.Forbidden:
+    return discord.Forbidden(MagicMock(status=403, reason="Forbidden"),
+                             {"code": 50007, "message": "Cannot send messages to this user"})
+
+
+def not_found() -> discord.NotFound:
+    return discord.NotFound(MagicMock(status=404, reason="Not Found"), {"code": 10003, "message": "Unknown"})
+
+
+class WhisperTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+
+        self.player = MagicMock(spec=discord.Member, id=PLAYER_ID, mention=f"<@{PLAYER_ID}>",
+                                display_name="Thorin")
+        self.player.send = AsyncMock()
+
+        self.thread = MagicMock(spec=discord.Thread, id=THREAD_ID, mention=f"<#{THREAD_ID}>", archived=False)
+        self.thread.send = AsyncMock()
+        self.thread.add_user = AsyncMock()
+        self.thread.edit = AsyncMock()
+
+        self.channel = MagicMock(spec=discord.TextChannel, id=CHANNEL_ID, mention=f"<#{CHANNEL_ID}>")
+        self.channel.create_thread = AsyncMock(return_value=self.thread)
+        self.channel.permissions_for.return_value = MagicMock(view_channel=True)
+
+        self.guild = MagicMock(spec=discord.Guild, id=GUILD_ID)
+        self.guild.name = "The Table"
+        self.guild.get_member.return_value = self.player
+        self.guild.get_thread.return_value = None
+
+        # A GMBot without running __init__, so it doesn't load data/ or need a Discord connection.
+        self.bot = gmbot.GMBot.__new__(gmbot.GMBot)
+        self.bot.note_threads = gmbot.NoteThreads(Path(tmp.name) / "note-threads.json")
+        self.bot.get_guild = MagicMock(return_value=self.guild)
+        self.bot.get_channel = MagicMock(return_value=self.channel)
+        self.bot.fetch_channel = AsyncMock(side_effect=not_found())
+        self.bot.log_whisper = AsyncMock()
+
+    def item(self, content="The innkeeper is lying."):
+        return {"kind": "whisper", "target_id": PLAYER_ID, "channel_id": CHANNEL_ID, "guild_id": GUILD_ID,
+                "content": content, "files": [], "created_by": GM_ID}
+
+    def sent_text(self, mock) -> str:
+        return mock.await_args.args[0]
+
+    async def test_dm_when_dms_are_open(self):
+        report = await self.bot.send_whisper(self.item(), [])
+        self.assertIn("sent by DM", report)
+        self.assertIn("The innkeeper is lying.", self.sent_text(self.player.send))
+        self.channel.create_thread.assert_not_awaited()
+        self.bot.log_whisper.assert_awaited_once()
+
+    async def test_closed_dms_make_a_private_thread(self):
+        self.player.send.side_effect = forbidden()
+        report = await self.bot.send_whisper(self.item(), [])
+
+        kwargs = self.channel.create_thread.await_args.kwargs
+        self.assertEqual(kwargs["type"], discord.ChannelType.private_thread)
+        self.assertFalse(kwargs["invitable"])
+        self.thread.add_user.assert_any_await(self.player)
+        self.assertIn("The innkeeper is lying.", self.sent_text(self.thread.send))
+        self.assertIn(f"<@{PLAYER_ID}>", self.sent_text(self.thread.send))
+        self.assertIn(f"<#{THREAD_ID}>", report)
+        self.assertEqual(self.bot.note_threads.get(GUILD_ID, PLAYER_ID), THREAD_ID)
+
+    async def test_second_note_reuses_the_thread(self):
+        self.player.send.side_effect = forbidden()
+        self.bot.note_threads.set(GUILD_ID, PLAYER_ID, THREAD_ID)
+        self.guild.get_thread.return_value = self.thread
+        self.thread.archived = True
+
+        await self.bot.send_whisper(self.item(), [])
+        self.channel.create_thread.assert_not_awaited()
+        self.thread.edit.assert_awaited_once_with(archived=False)
+        self.assertIn("The innkeeper is lying.", self.sent_text(self.thread.send))
+
+    async def test_deleted_thread_is_replaced(self):
+        self.player.send.side_effect = forbidden()
+        self.bot.note_threads.set(GUILD_ID, PLAYER_ID, 999)     # not cached, and fetch says NotFound
+        await self.bot.send_whisper(self.item(), [])
+        self.channel.create_thread.assert_awaited_once()
+        self.assertEqual(self.bot.note_threads.get(GUILD_ID, PLAYER_ID), THREAD_ID)
+
+    async def test_thread_fallback_needs_a_text_channel(self):
+        self.player.send.side_effect = forbidden()
+        self.bot.get_channel.return_value = MagicMock(spec=discord.VoiceChannel)
+        with self.assertRaisesRegex(gmbot.WhisperFailed, "text channel"):
+            await self.bot.send_whisper(self.item(), [])
+
+    async def test_command_in_a_thread_uses_its_parent(self):
+        self.player.send.side_effect = forbidden()
+        command_thread = MagicMock(spec=discord.Thread)
+        command_thread.parent = self.channel        # (Mock's own "parent" keyword means something else)
+        self.bot.get_channel.return_value = command_thread
+        await self.bot.send_whisper(self.item(), [])
+        self.channel.create_thread.assert_awaited_once()
+
+    async def test_player_who_cannot_see_the_channel(self):
+        self.player.send.side_effect = forbidden()
+        self.channel.permissions_for.return_value = MagicMock(view_channel=False)
+        with self.assertRaisesRegex(gmbot.WhisperFailed, "can't see"):
+            await self.bot.send_whisper(self.item(), [])
+        self.channel.create_thread.assert_not_awaited()
+
+    async def test_bot_without_thread_permission(self):
+        self.player.send.side_effect = forbidden()
+        self.channel.create_thread.side_effect = forbidden()
+        with self.assertRaisesRegex(gmbot.WhisperFailed, "Create Private Threads"):
+            await self.bot.send_whisper(self.item(), [])
+
+    async def test_player_left_the_server(self):
+        self.guild.get_member.return_value = None
+        self.guild.fetch_member = AsyncMock(side_effect=not_found())
+        with self.assertRaisesRegex(gmbot.WhisperFailed, "isn't in the server"):
+            await self.bot.send_whisper(self.item(), [])
+
+    async def test_long_note_is_split_from_its_header(self):
+        await self.bot.send_whisper(self.item("x" * gmbot.MAX_LEN), [])
+        self.assertEqual(self.player.send.await_count, 2)
+        self.assertEqual(self.player.send.await_args_list[1].args[0], "x" * gmbot.MAX_LEN)
+
+    async def test_attachment_goes_with_the_note(self):
+        await self.bot.send_whisper(self.item(), [("map.png", b"png-bytes")])
+        files = self.player.send.await_args.kwargs["files"]
+        self.assertEqual([f.filename for f in files], ["map.png"])
+
+    async def test_scheduled_whisper_shows_its_target(self):
+        self.assertEqual(gmbot.target_of(self.item()), f"🤫 whisper to <@{PLAYER_ID}>")
+        self.assertEqual(gmbot.target_of({"channel_id": CHANNEL_ID}), f"<#{CHANNEL_ID}>")
+
+
+if __name__ == "__main__":
+    unittest.main()

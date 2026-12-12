@@ -1,62 +1,43 @@
 # `/whisper`: a one-off secret note
 
-**Status:** planned, not built. Back to the [ideas index](../ideas.md).
+**Status:** phase 1 **built** (one player, now or scheduled, DM or private thread, optional log channel). Phase 2 (replies, groups) is planned. Back to the [ideas index](../ideas.md).
 
-The GM sends one player, or several, something only they can see: a secret, a perception result, or a note from an NPC.
+The GM sends a player something only they can see: a secret, a perception result, or a note from an NPC.
 
 What's decided:
-- A whisper can go to **several players**. That isn't the usual case, so a clunkier UX is fine for it.
-- The **GM should see the whole conversation**, including players' replies.
+- **Other players must not be able to tell a note exists.** This rules out the original "Reveal button in the channel" fallback. Anyone could see that message, even if only the target could open it. Discord has no way for a bot to place a message in a channel that only one person sees. Ephemeral messages exist only as replies to something that person clicked or typed.
+- A whisper can go to **several players** eventually. That isn't the usual case, so a clunkier UX is fine for it.
+- The **GM should see the whole conversation**, including players' replies (phase 2).
 
-## Commands
+## Phase 1: built
 
-| Command | What it does |
-|---|---|
-| `/whisper <player> [channel] [attachment] [when]` | The common case: one player. Opens the message box. Leaving out `when` sends it now. A `when` value schedules it (parsed with `parse_when`, as in `/schedule`). Or the time goes in the modal, as `ScheduleModal` does. |
-| `/whisper-group [channel] [attachment] [when]` | Several players, with a clunkier flow: the bot replies ephemerally with a **user select menu** (`discord.ui.UserSelect`, `max_values=25`) and a **Write message** button that opens the message box. |
+`/whisper <player> [channel] [attachment]` opens a form with the message (up to 1800 characters, leaving room for the header) and an optional **When** box. A blank When sends the note now. A time schedules it in `data/schedule.json`, as `/schedule` does, with `"kind": "whisper"` and `"target_id"`.
 
-Another way to do groups would be optional `player2` to `player5` options on `/whisper`. That's simpler but clutters the common case. Use the select menu.
+Delivery (`GMBot.send_whisper`):
+1. **DM** the player, headed "🤫 A secret note from the GM · <server>".
+2. **If DMs are closed** (`discord.Forbidden`), post the note in the player's **private notes thread** (`GMBot.notes_thread`):
+   - The bot creates it on first use in `channel` (or its parent, if `channel` is a thread): `type=private_thread`, `invitable=False`, a week's auto-archive. It's named "<player> · notes". The bot adds the player and the GM.
+   - Creating a private thread posts nothing in the parent channel, so nobody else sees a trace. Anyone with Manage Threads can still see private threads.
+   - The player → thread map is in `data/note-threads.json`, so later notes reuse the thread. An archived thread is unarchived. A deleted thread is replaced.
+   - It fails with a reason the GM can act on if: `channel` isn't a text channel, the player can't see `channel`, or the bot lacks Create Private Threads or Manage Threads.
+3. **Report** to the GM: privately for a send-now whisper, or by DM for a scheduled one. A scheduled whisper that can't be delivered is held back and flagged in `/scheduled list`, like any failed scheduled message. Discord hiccups are retried.
+4. **Log:** if `GM_LOG_CHANNEL_ID` is set, the note is copied there with how it was delivered. Mentions are suppressed in the copy.
 
-## Delivery, for each player
+Not needed after all: the Reveal button, `data/whispers.json`, `DynamicItem`, and the `GMTree.interaction_check` change. There are no player-facing buttons in phase 1.
 
-1. **Try a DM.** `member.send(content, files=...)`.
-2. **If that fails** (`discord.Forbidden`), **fall back to a Reveal button** in `channel`:
-   > 📜 @Thorin, the GM has a secret note for you. **[Reveal]**
+Tests: `tests/test_whisper.py` fakes Discord with mocks. It covers DM, the thread fallback, reuse and unarchiving, replacing a deleted thread, the failure cases, long notes and attachments.
 
-   For a group, post one message that mentions every player whose DM failed. Each player's click shows the note as an **ephemeral** reply that only they see. Anyone else who clicks gets "This note isn't for you."
-3. **Report to the GM:** "Thorin: DM ✓, Mira: DMs closed → Reveal button in #tavern, Bob: not in this server".
+## Phase 2: planned
 
-Option: a `reveal_only:True` flag that skips DMs and always uses the button.
-
-## The GM sees the conversation
-
-- **Record of what was sent:** every whisper is posted to a **GM log channel** (`GM_LOG_CHANNEL_ID` in `.env`, a private channel only the GM can see):
-  > 🤫 **To Thorin, Mira**: *the note text* (Thorin: DM, Mira: Reveal)
-
-  With no log channel set, the bot DMs the GM a copy instead.
 - **Player replies:** when a player answers the bot's DM, relay it to the log channel:
   > 💬 **Thorin replied:** *their text* (attachments re-uploaded or linked)
 
-  This needs **DM message events** and the **Message Content intent**. Message Content is privileged: turn it on under Developer Portal → Bot → Privileged Gateway Intents. It needs no approval for bots in fewer than 100 servers. In code: `intents.message_content = True`, `intents.dm_messages = True`, plus an `on_message` that ignores the bot itself and non-DM messages.
-- **The GM replying back:** a `/whisper` to the same player covers it. Later, maybe add a **Reply** button on each relayed message that opens the message box, sends the text to that player's DMs, and logs it.
-- Players whose DMs are closed can't reply through the bot. If a back-and-forth is expected, the report to the GM could suggest "Use a private thread instead?" with a button that runs `/thread new` for those players. See [private threads](private-threads.md).
+  This needs **DM message events** and the **Message Content intent**. Message Content is privileged: turn it on under Developer Portal → Bot → Privileged Gateway Intents **before** deploying the code. It needs no approval for bots in fewer than 100 servers. In code: `intents.message_content = True`, `intents.dm_messages = True`, plus an `on_message` that ignores the bot itself. Replies in a player's notes thread are already visible to the GM, so they may not need relaying.
+- **The GM replying back:** a `/whisper` to the same player covers it. Later, maybe add a **Reply** button on each relayed message that opens the message box, sends the text to that player, and logs it. (A button the GM clicks is fine as is: `interaction_check` already lets the GM through.)
+- **`/whisper-group`:** the bot replies privately with a `discord.ui.UserSelect` (`max_values=25`) and a **Write message** button that opens the message box. Each player is delivered to separately, by DM or their own notes thread, and the report lists each one. Store as `"target_ids"`, or as one scheduled item per player.
+- Players whose DMs are closed already have a two-way channel: their notes thread.
 
-## Storage and restarts
+## Related
 
-- Scheduled whispers go in the existing `data/schedule.json` with `"kind": "whisper"` and `"target_ids": [<user ids>]`. `channel_id` is still saved, as the place the Reveal fallback gets posted.
-- Revealed notes need to outlive the send: keep them in `data/whispers.json` (`{id, target_ids, content, files, created_at}`). Files go in `data/files/`.
-- Reveal buttons must keep working after a restart. Use a `discord.ui.DynamicItem` button with `custom_id` `whisper:<id>`, registered once in `setup_hook` (`self.add_dynamic_items(...)`), so one registration handles every note.
-- **The current permission check blocks the Reveal button:** `GMTree.interaction_check` rejects every interaction from users not on `ALLOWED_USER_IDS` when that list is set, and that includes button clicks, so players couldn't press Reveal. Limit the check to application commands, or let `whisper:` custom IDs through. See [NPC voices](npc-voices.md), which needs the same fix.
-- Expiry: keep notes until the GM deletes the Reveal message, or add a `/whisper cleanup` that drops notes older than N days. Ephemeral replies can be revealed again, so a note shouldn't be deleted after the first click.
-
-## Code changes, roughly
-
-- `deliver()` in `bot.py`: branch on `item.get("kind")`. A whisper calls a new `deliver_whisper()`, which does the DMs, then the fallback, then the log and report. Report back to the GM through `tell_gm()` when it was scheduled.
-- `ScheduleModal`: reuse it, with optional `target_ids`. Or write a `WhisperModal` that shares `message_box()`.
-- `/scheduled list` and `edit` show the targets, for example `#4 🤫 to Thorin, Mira`. Changing targets in `edit` isn't needed: cancel and make a new whisper.
-- Same permission checks as the other commands: `default_permissions(manage_guild=True)` and `guild_only()`.
-
-## Phases
-
-1. `/whisper` for one player, with DM, Reveal fallback and the log channel.
-2. Reply relay (Message Content intent) and `/whisper-group`.
+- [Private threads](private-threads.md): the general `/thread` commands. A player's notes thread is a special case that the bot manages itself.
+- [NPC voices](npc-voices.md) and [scenes](scenes.md) use the same log channel and Message Content intent.
