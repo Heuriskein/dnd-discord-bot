@@ -2,7 +2,7 @@
 
 Status: **Planned**
 
-A smaller sibling of [NPC voices](npc-voices.md). The GM writes a situation and a few possible outcomes in advance. A player replies in plain language, Claude Haiku 5.5 decides which outcome the reply matches, and the bot posts the GM's text for that outcome. When an outcome needs the GM (damage, a skill check), or the reply doesn't fit any outcome, the bot calls the GM in.
+A smaller sibling of [NPC voices](npc-voices.md). The GM writes a situation and a few possible outcomes in advance. A player replies in plain language, Claude Haiku 5.5 decides which outcome the reply matches, and the bot posts the GM's text for that outcome. When an outcome needs the GM (damage, or a skill check until [checks](checks.md) are built), or the reply doesn't fit any outcome, the bot calls the GM in.
 
 Example: *"A courier shoves a small box into your hands and sprints off before you can say a word."* The player can open the box, which explodes and calls the GM to assign damage, or leave it alone.
 
@@ -99,6 +99,7 @@ Put a button for each outcome under the intro (e.g. **Open it**, **Leave it**), 
 
 - **Branching:** an outcome can lead into another scene, giving a small branching story.
 - **Group scenes**, and timeouts (*"if nobody answers in 10 minutes, post X"*).
+- **Outcomes with a check:** an outcome can call a [check](checks.md) instead of alerting the GM, e.g. `open | check: investigation 14`, with success and failure texts in place of one text. Checks are built first.
 - **Graduating to an NPC:** an outcome hands the thread over to an [NPC voice](npc-voices.md) (*"the courier comes back, and you can talk to them"*).
 
 ## Depends on
