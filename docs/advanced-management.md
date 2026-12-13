@@ -35,7 +35,7 @@ Leave `ALLOWED_USER_IDS` empty to go back to "anyone with Manage Server".
 
 ### `/roll` and `/check` are for everyone
 
-`/roll` and `/check` are registered with no required permission, and `ALLOWED_USER_IDS` doesn't block them (they're in `PLAYER_COMMANDS` in `bot.py`). For `/check`, only the GM can pick a `player` to roll for. The same two checks decide **who counts as the GM** for these two commands. The GM's rolls are secret by default, they can pick a `channel`, and the bot posts their public rolls as itself. Everyone else gets public-by-default rolls, posted as a reply to their command, in the channel they typed it in.
+`/roll` and `/check` are registered with no required permission, and `ALLOWED_USER_IDS` doesn't block them (they're in `PLAYER_COMMANDS` in `bot.py`). For `/check`, only the GM can pick a `player` to roll for. The same two checks decide **who counts as the GM** for these two commands. Rolls are public by default for everyone. The GM can pick a `channel`, and the bot posts their public rolls as itself. Everyone else's public rolls are posted as a reply to their command, in the channel they typed it in.
 
 If an Integrations override limits the whole bot (not one command) to certain roles, `/roll` and `/check` are limited too. To open them up, go to **Server Settings → Integrations → your bot**, pick each one, and allow @everyone.
 

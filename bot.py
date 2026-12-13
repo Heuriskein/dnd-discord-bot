@@ -8,12 +8,12 @@ that in Server Settings > Integrations):
   /schedule list                             what's waiting to go out
   /schedule edit <number> [channel] [attachment]
   /schedule cancel <number>
-  /roll <dice> [label] [secret] [channel]   roll dice. For everyone: the GM's rolls are secret by
-                                            default, players' rolls are public by default
+  /roll <dice> [label] [secret] [channel]   roll dice. For everyone. Public unless secret:True
   /thread new|add|remove|close|reopen|list  private side threads for some players and the GM
   /character link|list|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
-  /check <skill> [player] [roll] [secret] [everyone]   roll a skill or save with a character's modifier. For everyone,
-                                            with the same secret rule as /roll
+  /check <skill> [player] [roll] [secret] [everyone] [player2-4]   roll a skill or save with a character's
+                                            modifier. For everyone, public unless secret:True. The GM
+                                            can roll several players, the whole party, or everyone here
 """
 import io
 import json
@@ -798,18 +798,17 @@ async def whisper(interaction: discord.Interaction, player: discord.Member,
 
 async def post_roll(interaction: discord.Interaction, line: str, gm: bool, secret: bool | None,
                     channel=None):
-    """Show a roll, for /roll and /check. Unset, secret is True for the GM and False for players: a leaked
-    GM roll can't be taken back. A player's public roll is a reply to their own command, so Discord shows
+    """Show a roll, for /roll and /check. Public unless secret is True, for the GM and players alike.
+    A player's public roll is a reply to their own command, so Discord shows
     who rolled and a player can't post text that looks like the GM's. The GM's is posted as the bot."""
-    if secret is None:
-        secret = gm
+    secret = bool(secret)
     if not gm:
         await interaction.response.send_message(line, ephemeral=secret,
                                                 allowed_mentions=discord.AllowedMentions.none())
         return
     if secret:
         if channel:
-            line += f"\n-# Secret, so it wasn't posted in {channel.mention}. Add `secret:False` to post it."
+            line += f"\n-# Secret, so it wasn't posted in {channel.mention}. Leave out `secret` to post it."
         await interaction.response.send_message(line, ephemeral=True)
         return
     target = channel or interaction.channel
@@ -834,15 +833,14 @@ async def post_roll(interaction: discord.Interaction, line: str, gm: bool, secre
 @bot.tree.command(name="roll", description="Roll dice")
 @app_commands.describe(dice="e.g. 1d20+5 · 2d20kh1+3 (advantage) · 2d20kl1 (disadvantage) · 8d6",
                        label="What it's for, shown with the roll, e.g. Stealth",
-                       secret="True: only you see the roll. Default: secret for the GM, public for players",
+                       secret="True: only you see the roll. Default: public",
                        channel="GM only: where to post it (default: this channel)")
 @app_commands.guild_only()
 async def roll(interaction: discord.Interaction, dice: app_commands.Range[str, 1, 200],
                label: app_commands.Range[str, 1, 100] | None = None, secret: bool | None = None,
                channel: Channel | None = None):
-    """Everyone can roll. The GM's rolls are secret unless secret:False, because a leaked roll can't be
-    taken back. Players' rolls are public unless secret:True, and are posted as a reply to their own
-    command, so Discord shows who rolled and a player can't post text that looks like the GM's."""
+    """Everyone can roll. Rolls are public unless secret:True. Players' rolls are posted as a reply to
+    their own command, so Discord shows who rolled and a player can't post text that looks like the GM's."""
     gm = is_gm(interaction)
     if channel and not gm:
         await interaction.response.send_message(
@@ -1272,45 +1270,85 @@ async def character_unlink(interaction: discord.Interaction, player: discord.Mem
 
 # ---------------------------------------------------------------- /check
 
+async def people_here(interaction: discord.Interaction, user_ids: list[int]) -> set[int]:
+    """Which of these people are in the channel the command was typed in. In a thread: its members (what
+    matters for private threads). In a channel: whoever can see it."""
+    channel = interaction.channel
+    if isinstance(channel, discord.Thread):
+        return {m.id for m in await channel.fetch_members()}
+    here = set()
+    for uid in user_ids:
+        member = interaction.guild.get_member(uid)
+        if member is None:
+            try:
+                member = await interaction.guild.fetch_member(uid)
+            except discord.NotFound:          # left the server
+                continue
+        if channel.permissions_for(member).view_channel:
+            here.add(uid)
+    return here
+
+
 @bot.tree.command(name="check", description="Roll a skill, ability check or save with your character's modifier")
 @app_commands.describe(skill="e.g. Perception, Wisdom save, Initiative",
                        player="GM only: whose character to roll for (default: yours)",
                        roll="Advantage or disadvantage (default: normal)",
-                       secret="True: only you see the roll. Default: secret for the GM, public for players",
-                       everyone="GM only: roll every linked character at once, highest first")
+                       secret="True: only you see the roll. Default: public",
+                       everyone="GM only: roll the whole party, or everyone in this thread or channel, highest first",
+                       player2="GM only: another player to roll with `player`",
+                       player3="GM only: another player to roll with `player`",
+                       player4="GM only: another player to roll with `player`")
 @app_commands.autocomplete(skill=stat_autocomplete)
 @app_commands.choices(roll=[app_commands.Choice(name="Normal", value="normal"),
                             app_commands.Choice(name="Advantage", value="advantage"),
-                            app_commands.Choice(name="Disadvantage", value="disadvantage")])
+                            app_commands.Choice(name="Disadvantage", value="disadvantage")],
+                      everyone=[app_commands.Choice(name="Whole party", value="party"),
+                                app_commands.Choice(name="Everyone here (this thread or channel)", value="here")])
 @app_commands.guild_only()
 async def quick_check(interaction: discord.Interaction, skill: str, player: discord.Member | None = None,
-                      roll: str = "normal", secret: bool | None = None, everyone: bool = False):
-    """Everyone can check. Players roll their own linked character. The GM can roll for any player, or for
-    everyone at once ("does anyone notice?")."""
+                      roll: str = "normal", secret: bool | None = None, everyone: str | None = None,
+                      player2: discord.Member | None = None, player3: discord.Member | None = None,
+                      player4: discord.Member | None = None):
+    """Everyone can check. Players roll their own linked character. The GM can roll for any player, for
+    several at once, or for everyone in the party or in this thread ("does anyone notice?")."""
     def no(text: str):
         return interaction.response.send_message(text, ephemeral=True)
 
     gm = is_gm(interaction)
+    extra = [p for p in (player2, player3, player4) if p]
     if player and player.id != interaction.user.id and not gm:
         return await no("You can only roll for your own character. Leave out `player`.")
-    if everyone and not gm:
-        return await no("Only the GM can roll for everyone.")
-    if everyone and player:
-        return await no("Pick a `player` or `everyone`, not both.")
-    who = player or interaction.user
+    if (everyone or extra) and not gm:
+        return await no("Only the GM can roll for several characters at once.")
+    if everyone and (player or extra):
+        return await no("Pick players or `everyone`, not both.")
     key = stat_key(skill)
     if key is None:
         return await no(f"I don't know `{skill}`. Pick a skill, ability, save or Initiative from the list.")
-    if everyone:
+    if everyone or extra:
+        linked = sorted(bot.characters.all_in(interaction.guild_id), key=lambda x: x[1].get("name", ""))
+        if everyone == "here":
+            try:
+                here = await people_here(interaction, [uid for uid, _ in linked])
+            except discord.HTTPException as e:
+                return await no(f"Couldn't tell who is in this channel: {e.text or e}")
+            linked = [(uid, e) for uid, e in linked if uid in here]
+        elif not everyone:
+            wanted = {p.id for p in (player, *extra) if p}
+            linked = [(uid, e) for uid, e in linked if uid in wanted]
         entries, seen = [], set()
-        for _, entry in sorted(bot.characters.all_in(interaction.guild_id), key=lambda x: x[1].get("name", "")):
+        for _, entry in linked:
             same = entry.get("ddb_id") or id(entry)       # a character linked to two players is rolled once
             if same not in seen:
                 seen.add(same)
                 entries.append((entry.get("name", "?"), chars.value_of(entry, key)))
-        if not entries:
-            return await no("Nobody has a character yet. Use `/character link`.")
-        return await post_roll(interaction, checks.group_check(entries, key, roll)[:MAX_LEN], gm, secret)
+        text = checks.group_check(entries, key, roll)
+        if not text:
+            where = "in this channel " if everyone == "here" else ""
+            return await no(f"Nobody {where}has a character with a {chars.STATS[key]} value. "
+                            f"Use `/character link`, or `/character set` to type it in.")
+        return await post_roll(interaction, text[:MAX_LEN], gm, secret)
+    who = player or interaction.user
     entry = bot.characters.get(interaction.guild_id, who.id)
     modifier = chars.value_of(entry, key) if entry else None
     if modifier is None:

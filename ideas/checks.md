@@ -31,7 +31,7 @@ No Claude and no Message Content intent. Players don't type anything to the bot,
 
 The [`d20`](https://pypi.org/project/d20/) library (MIT). It's Avrae's dice engine: `1d20+5`, `2d20kh1` for advantage, `4d6kh3`, and a readable breakdown. It goes in `requirements.txt`. Don't write a parser.
 
-**Built:** `/roll <dice> [label] [secret] [channel]`, in `dice.py` (tested in `tests/test_dice.py`) and `bot.py`. It's posted as *"🎲 **Goblin attack**: 1d20 (14) + 5 = **19**"*, with mentions off. **Players can use it too.** The GM's rolls are **secret by default** (GM's decision: leaking a roll costs more than not sharing one), and come only to the GM, as an ephemeral reply, unless `secret:False`. Players' rolls are public by default, posted as a reply to their own command so Discord shows who rolled (a player can't post text that looks like the GM's), and secret with `secret:True`. Only the GM can pick a `channel`. "GM" means on `ALLOWED_USER_IDS` if set, otherwise Manage Server (`is_gm`). `/roll` is in `PLAYER_COMMANDS`, which `GMTree.interaction_check` lets through. When posted in another channel, the GM also gets the roll by DM. When a roll with every die shown would go over 2000 characters, only the dice typed and the total are shown.
+**Built:** `/roll <dice> [label] [secret] [channel]`, in `dice.py` (tested in `tests/test_dice.py`) and `bot.py`. It's posted as *"🎲 **Goblin attack**: 1d20 (14) + 5 = **19**"*, with mentions off. **Players can use it too.** Rolls are **public by default**, the GM's included (GM's decision, 2026-12-13; they used to be secret by default for the GM). `secret:True` makes a roll an ephemeral reply only the roller sees. The GM's public rolls are posted as the bot. Players' are posted as a reply to their own command so Discord shows who rolled (a player can't post text that looks like the GM's). Only the GM can pick a `channel`. "GM" means on `ALLOWED_USER_IDS` if set, otherwise Manage Server (`is_gm`). `/roll` is in `PLAYER_COMMANDS`, which `GMTree.interaction_check` lets through. When posted in another channel, the GM also gets the roll by DM. When a roll with every die shown would go over 2000 characters, only the dice typed and the total are shown.
 
 ## Characters
 
@@ -158,7 +158,7 @@ Numbers get autocomplete, as `/schedule` does. Stored in `data/checks.json`: `ne
 
 ## Built after the split
 
-- **`/check <skill> everyone:True`** (GM only): rolls every linked character at once, highest first, for "does anyone notice?". Secret by default like the GM's other rolls. A D&D Beyond character linked to two players is rolled once. Characters with no value for the skill are listed at the end. (`checks.group_check`.)
+- **`/check <skill> everyone:Whole party`** (GM only): rolls every linked character at once, highest first, for "does anyone notice?". **`everyone:Everyone here`** rolls only the characters of people in this thread (its members) or channel (who can see it). **`player2`–`player4`** roll named players together with `player` (Discord has no repeatable options). Public by default like other rolls. A D&D Beyond character linked to two players is rolled once. Output is one ordinary `/check` line per character, highest first, with no header (GM's decision: it shouldn't be obvious it was a group roll). Players with no character or no value for the skill are left out silently. (`checks.group_check`.)
 - **`/character list`:** every character and its player, flagging a character linked to more than one player.
 
 ## Future ideas (probably never)

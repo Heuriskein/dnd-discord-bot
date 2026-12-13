@@ -94,16 +94,16 @@ class RollCommandTests(unittest.IsolatedAsyncioTestCase):
         i.user.send.assert_awaited_once()
         self.assertIn("1d20 (14) + 5 = **19**", i.user.send.call_args.args[0])
 
-    async def test_secret_by_default(self):
+    async def test_public_by_default(self):
         i = self.interaction()
         await self.run_roll(i, "1d20+5")
-        i.channel.send.assert_not_awaited()
-        i.response.send_message.assert_awaited_once_with("🎲 1d20 (14) + 5 = **19**", ephemeral=True)
+        i.channel.send.assert_awaited_once()
+        self.assertEqual(i.channel.send.call_args.args[0], "🎲 1d20 (14) + 5 = **19**")
 
     async def test_secret_with_a_channel_says_why_nothing_was_posted(self):
         i = self.interaction()
         other = self.channel(20)
-        await self.run_roll(i, "1d20+5", channel=other)
+        await self.run_roll(i, "1d20+5", secret=True, channel=other)
         other.send.assert_not_awaited()
         text = i.response.send_message.call_args.args[0]
         self.assertIn("wasn't posted in <#20>", text)

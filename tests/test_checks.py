@@ -254,9 +254,14 @@ class BotCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Perception (advantage): 2d20kh1", args[0])
         self.assertTrue(kw["ephemeral"])
 
-    async def test_gm_checks_for_a_player_secretly_by_default(self):
+    async def test_gm_checks_for_a_player_publicly_by_default(self):
         i = self.command(GM)
         await self.quick(i, "Perception", self.member, gm=True)
+        self.assertIn("= **17**", self.channel.send.call_args.args[0])
+
+    async def test_gm_can_check_secretly(self):
+        i = self.command(GM)
+        await self.quick(i, "Perception", self.member, secret=True, gm=True)
         args, kw = i.response.send_message.call_args
         self.assertIn("= **17**", args[0])
         self.assertTrue(kw["ephemeral"])
@@ -290,21 +295,75 @@ class BotCheckTests(unittest.IsolatedAsyncioTestCase):
         self.characters.set_override(GUILD, 23, "stealth", 2, "Pip")                         # no Perception
         i = self.command(GM)
         with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 18, 4):
-            await gmbot.quick_check.callback(i, "Perception", everyone=True)
+            await gmbot.quick_check.callback(i, "Perception", secret=True, everyone="party")
         args, kw = i.response.send_message.call_args
         self.assertTrue(kw["ephemeral"])
-        lines = args[0].split("\n")
-        self.assertEqual(lines[0], "🎲 **Perception**, everyone:")
-        # rolled in name order (Nina 10, Pip skipped, Thorin 18, Vesk 4), shown highest first
-        self.assertEqual(lines[1:4], ["**23** · Thorin: 1d20 (18) + 5",
-                                      "**10** · Nina: 1d20 (10)",
-                                      "**7** · Vesk: 1d20 (4) + 3"])
-        self.assertEqual(lines[4], "-# No Perception value: Pip")
+        # rolled in name order (Nina 10, Pip has no value so is left out, Thorin 18, Vesk 4), highest first,
+        # with no header, so it reads like separate rolls
+        self.assertEqual(args[0].split("\n"), ["🎲 **Thorin** · Perception: 1d20 (18) + 5 = **23**",
+                                               "🎲 **Nina** · Perception: 1d20 (10) = **10**",
+                                               "🎲 **Vesk** · Perception: 1d20 (4) + 3 = **7**"])
 
     async def test_everyone_is_gm_only(self):
         i = self.command(PLAYER)
-        await self.quick(i, "Perception", everyone=True, gm=False)
+        await self.quick(i, "Perception", everyone="party", gm=False)
         self.assertIn("Only the GM", i.response.send_message.call_args.args[0])
+
+    def three_more(self):
+        self.characters.set_override(GUILD, 20, "perception", 0, "Nina")
+        self.characters.set_override(GUILD, 21, "perception", 3, "Vesk")
+        self.characters.set_override(GUILD, 23, "perception", 1, "Pip")
+
+    async def test_everyone_here_in_a_thread_is_its_members(self):
+        self.three_more()
+        i = self.command(GM)
+        i.channel = MagicMock(spec=discord.Thread, id=CHANNEL)
+        i.channel.fetch_members = AsyncMock(return_value=[MagicMock(id=x) for x in (GM, PLAYER, 21)])
+        with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 4):
+            await gmbot.quick_check.callback(i, "Perception", secret=True, everyone="here")
+        lines = i.response.send_message.call_args.args[0].split("\n")
+        self.assertEqual(lines, ["🎲 **Thorin** · Perception: 1d20 (10) + 5 = **15**",
+                                 "🎲 **Vesk** · Perception: 1d20 (4) + 3 = **7**"])
+
+    async def test_everyone_here_in_a_channel_is_who_can_see_it(self):
+        self.three_more()
+        i = self.command(GM)
+        i.guild.get_member.side_effect = lambda uid: MagicMock(id=uid)
+        i.channel.permissions_for.side_effect = lambda m: MagicMock(view_channel=m.id in (20, 23))
+        with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 4):
+            await gmbot.quick_check.callback(i, "Perception", secret=True, everyone="here")
+        lines = i.response.send_message.call_args.args[0].split("\n")
+        self.assertEqual(lines, ["🎲 **Nina** · Perception: 1d20 (10) = **10**",
+                                 "🎲 **Pip** · Perception: 1d20 (4) + 1 = **5**"])
+
+    async def test_everyone_here_with_no_characters(self):
+        i = self.command(GM)
+        i.channel = MagicMock(spec=discord.Thread, id=CHANNEL)
+        i.channel.fetch_members = AsyncMock(return_value=[MagicMock(id=GM)])
+        await self.quick(i, "Perception", everyone="here", gm=True)
+        self.assertIn("Nobody in this channel", i.response.send_message.call_args.args[0])
+        self.assertTrue(i.response.send_message.call_args.kwargs["ephemeral"])
+
+    async def test_several_players_by_name(self):
+        self.three_more()
+        i = self.command(GM)
+        nobody = MagicMock(id=99, display_name="Gus")
+        with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 4):
+            await gmbot.quick_check.callback(i, "Perception", self.member, secret=True, player2=MagicMock(id=23),
+                                             player3=nobody, player4=self.member)
+        lines = i.response.send_message.call_args.args[0].split("\n")
+        # Thorin named twice is rolled once, Gus has no character so is left out; rolled in name order
+        # (Pip 10, Thorin 4)
+        self.assertEqual(lines, ["🎲 **Pip** · Perception: 1d20 (10) + 1 = **11**",
+                                 "🎲 **Thorin** · Perception: 1d20 (4) + 5 = **9**"])
+
+    async def test_several_players_is_gm_only_and_not_with_everyone(self):
+        i = self.command(PLAYER)
+        await self.quick(i, "Perception", player2=self.member, gm=False)
+        self.assertIn("Only the GM", i.response.send_message.call_args.args[0])
+        i = self.command(GM)
+        await self.quick(i, "Perception", player2=self.member, everyone="here", gm=True)
+        self.assertIn("not both", i.response.send_message.call_args.args[0])
 
     async def test_unknown_skill(self):
         i = self.command(PLAYER)

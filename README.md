@@ -16,8 +16,8 @@ A helper for running a D&D game on Discord. It posts your messages as the bot, n
 | `/thread add <player> [thread]` / `/thread remove <player> [thread]` | Adds a player to a private thread, or takes them out. |
 | `/thread close [thread]` / `/thread reopen <thread>` | Closes a thread (archived and locked, kept for the record), or opens it again. |
 | `/thread list` | Your private threads and who is in each. |
-| `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Your rolls are secret by default, players' are public. See [Rolling dice](#rolling-dice). |
-| `/check <skill> [player] [roll] [secret] [everyone]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Same secret rule as `/roll`. You can roll for one player, or for everyone at once. See [Checks](#checks). |
+| `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Rolls are public unless you add `secret:True`. See [Rolling dice](#rolling-dice). |
+| `/check <skill> [player] [roll] [secret] [everyone] [player2-4]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Public unless you add `secret:True`, as with `/roll`. You can roll for one player, several, the whole party, or everyone in the thread you're in. See [Checks](#checks). |
 | `/character link <player> <url>` | Links a player to their D&D Beyond character and shows you the modifiers it works out. See [Characters](#characters). |
 | `/character list` | Every character in the server and the player it's linked to. Flags a character linked to more than one player. |
 | `/character show <player>` | Shows a player's modifiers. |
@@ -66,19 +66,17 @@ A private thread is a lasting side channel for one player, or a few, plus you: *
 
 `/roll 1d20+5` rolls with each die shown: *🎲 1d20 (14) + 5 = **19***. Add a `label` to say what it's for: *🎲 **Stealth**: 1d20 (14) + 5 = **19***. A label never pings anyone, even if it contains `@everyone`.
 
-**Who sees it depends on who rolls:**
+**Rolls are public by default, yours included.** Add `secret:True` to roll so that only you see it, and nothing is posted. To add `secret`, press Tab after the dice (or click after them), pick **secret** and choose True.
 
-| | Default | To change it |
-|---|---|---|
-| **You (the GM)** | **Secret:** only you see it, and nothing is posted | `secret:False` posts it in the channel as the bot |
-| **Players** | **Public:** posted as a reply to their command, so Discord shows "Thorin used /roll" above it | `secret:True` shows it only to them |
-
-Your rolls are secret by default because a roll shown by mistake can't be taken back, while a secret one can just be rolled again in the open. To add `secret`, press Tab after the dice (or click after them), pick **secret** and choose True or False.
+| | Public rolls |
+|---|---|
+| **You (the GM)** | Posted in the channel as the bot |
+| **Players** | Posted as a reply to their command, so Discord shows "Thorin used /roll" above it |
 
 Players' rolls always show who rolled, so a player can't make a message that looks like it came from you. They don't need the bot to have permission to post in the channel either.
 
 - **Dice:** `1d20+5`, `8d6`, `2d20kh1+3` (advantage: keep the highest), `2d20kl1` (disadvantage: keep the lowest), `4d6kh3`, `1d8+1d6+3`. A 20 or a 1 on a die is shown in bold, and dice that were dropped are crossed out. Up to 1000 dice in one roll.
-- **`channel`** (GM only, with `secret:False`): post the roll somewhere else. The bot then DMs you the roll too, since you won't see it where you are. If you pick a channel but leave the roll secret, nothing is posted, and the reply says so. Players' rolls always go in the channel they type in.
+- **`channel`** (GM only): post the roll somewhere else. The bot then DMs you the roll too, since you won't see it where you are. If you pick a channel and also set `secret:True`, nothing is posted, and the reply says so. Players' rolls always go in the channel they type in.
 
 ## Checks
 
@@ -86,16 +84,17 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 
 **Everyone can use it.** Players roll for their own character, which you link first: see [Characters](#characters). You can roll for any player with `player:@Thorin`.
 
-- **`secret`** works exactly as in `/roll`. Unset, your checks are secret (only you see them) and players' checks are public. Players' public checks are a reply to their command, so Discord shows who rolled. Yours are posted as the bot.
+- **`secret`** works exactly as in `/roll`: checks are public unless you add `secret:True`. Players' public checks are a reply to their command, so Discord shows who rolled. Yours are posted as the bot.
 - **`roll`:** advantage or disadvantage. Both dice are shown, with the dropped one crossed out.
-- **`everyone:True`** (GM only) rolls every linked character at once and lists them highest first. It's for "does anyone notice?":
+- **`everyone:Whole party`** (GM only) rolls every linked character at once and lists them highest first. It's for "does anyone notice?":
 
-  > 🎲 **Perception**, everyone:
-  > **21** · Nina Wildbranch: 1d20 (18) + 3
-  > **14** · Finian Goodbarrel: 1d20 (11) + 3
-  > **10** · Nixy Thrumdazzle: 1d20 (9) + 1
+  > 🎲 **Nina Wildbranch** · Perception: 1d20 (18) + 3 = **21**
+  > 🎲 **Finian Goodbarrel** · Perception: 1d20 (11) + 3 = **14**
+  > 🎲 **Nixy Thrumdazzle** · Perception: 1d20 (9) + 1 = **10**
 
-  Like your other checks, it's secret unless you set `secret:False`. A character linked to two players is rolled once. A character without a value for that skill is listed at the end.
+  There's no header, so it reads like separate rolls. Like your other checks, it's public unless you set `secret:True`. A character linked to two players is rolled once. Players with no character, or no value for that skill, are left out.
+- **`everyone:Everyone here`** (GM only) does the same, but only for the characters of the people where you typed the command. In a thread, that's the people in the thread, so it's the way to roll for everyone in a `/thread`. In a channel, it's everyone who can see the channel.
+- **`player2`, `player3`, `player4`** (GM only) roll several players together with `player`, listed the same way.
 
 A natural 20 or 1 shows in bold. The roll uses the character's current value, including anything set by hand.
 

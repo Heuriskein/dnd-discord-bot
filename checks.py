@@ -74,28 +74,20 @@ def button_label(item: dict) -> str:
 
 def quick_line(name: str, skill: str, modifier: int, mode: str = "normal") -> str:
     """/check: roll a stat with a modifier. "🎲 **Darret** · Perception: 1d20 (12) + 4 = **16**"."""
-    r = dice.roll(dice.check_expression(modifier, mode))
+    return _line(name, skill, dice.roll(dice.check_expression(modifier, mode)), mode)
+
+
+def _line(name: str, skill: str, r, mode: str) -> str:
     extra = f" ({ROLLS[mode]})" if ROLLS[mode] else ""
     return f"🎲 **{name}** · {STATS[skill]}{extra}: {r.detail} = **{r.total}**"
 
 
 def group_check(characters: list[tuple[str, int | None]], skill: str, mode: str = "normal") -> str:
-    """/check everyone: roll each character, highest first. characters: (name, modifier or None).
-
-    "🎲 **Perception**, everyone:" then one line per character. Those with no value come last."""
-    rolled, missing = [], []
-    for name, modifier in characters:
-        if modifier is None:
-            missing.append(name)
-        else:
-            rolled.append((dice.roll(dice.check_expression(modifier, mode)), name))
+    """/check for several characters: one /check line each, highest first, with no header, so it reads like
+    separate rolls. characters: (name, modifier or None). Those with no value are left out."""
+    rolled = [(dice.roll(dice.check_expression(m, mode)), name) for name, m in characters if m is not None]
     rolled.sort(key=lambda x: -x[0].total)
-    extra = f" ({ROLLS[mode]})" if ROLLS[mode] else ""
-    lines = [f"🎲 **{STATS[skill]}**{extra}, everyone:"]
-    lines += [f"**{r.total}** · {name}: {r.detail}" for r, name in rolled]
-    if missing:
-        lines.append(f"-# No {STATS[skill]} value: {', '.join(missing)}")
-    return "\n".join(lines)
+    return "\n".join(_line(name, skill, r, mode) for r, name in rolled)
 
 
 def resolve(item: dict, modifier: int, player_name: str) -> Result:
