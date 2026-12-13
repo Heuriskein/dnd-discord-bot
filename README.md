@@ -17,7 +17,7 @@ A helper for running a D&D game on Discord. It posts your messages as the bot, n
 | `/thread close [thread]` / `/thread reopen <thread>` | Closes a thread (archived and locked, kept for the record), or opens it again. |
 | `/thread list` | Your private threads and who is in each. |
 | `/roll <dice> [label] [secret] [channel]` | Rolls dice. **Players can use it too.** Rolls are public unless you add `secret:True`. See [Rolling dice](#rolling-dice). |
-| `/check <skill> [player] [roll] [secret] [everyone] [player2-4]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Public unless you add `secret:True`, as with `/roll`. You can roll for one player, several, the whole party, or everyone in the thread you're in. See [Checks](#checks). |
+| `/check <skill> [player] [character] [roll] [secret] [everyone] [player2-4] [character2-4]` | Rolls a skill, ability check or save with a character's modifier. **Players can use it too.** Public unless you add `secret:True`, as with `/roll`. You can roll for players or characters, several at once, the whole party, or everyone in the thread you're in. See [Checks](#checks). |
 | `/character link <player> <url>` | Links a player to their D&D Beyond character and shows you the modifiers it works out. See [Characters](#characters). |
 | `/character list` | Every character in the server and the player it's linked to. Flags a character linked to more than one player. |
 | `/character show <player>` | Shows a player's modifiers. |
@@ -82,7 +82,7 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 
 `/check Perception` rolls a d20 with the character's modifier, so nobody has to look it up: *🎲 **Darret** · Perception: 1d20 (12) + 4 = **16**.* It works for every skill, ability check and saving throw, and for Initiative. Start typing to pick one.
 
-**Everyone can use it.** Players roll for their own character, which you link first: see [Characters](#characters). You can roll for any player with `player:@Thorin`.
+**Everyone can use it.** Players roll for their own character, which you link first: see [Characters](#characters). You can roll for any player with `player:@Nora`, or pick their character by name with `character:Nina Wildbranch` (start typing to choose from the list; a name typed by hand must be the whole name).
 
 - **`secret`** works exactly as in `/roll`: checks are public unless you add `secret:True`. Players' public checks are a reply to their command, so Discord shows who rolled. Yours are posted as the bot.
 - **`roll`:** advantage or disadvantage. Both dice are shown, with the dropped one crossed out.
@@ -94,7 +94,7 @@ Players' rolls always show who rolled, so a player can't make a message that loo
 
   There's no header, so it reads like separate rolls. Like your other checks, it's public unless you set `secret:True`. A character linked to two players is rolled once. Players with no character, or no value for that skill, are left out.
 - **`everyone:Everyone here`** (GM only) does the same, but only for the characters of the people where you typed the command. In a thread, that's the people in the thread, so it's the way to roll for everyone in a `/thread`. In a channel, it's everyone who can see the channel.
-- **`player2`, `player3`, `player4`** (GM only) roll several players together with `player`, listed the same way.
+- **`player2`–`player4`** and **`character2`–`character4`** (GM only) roll several at once, listed the same way. Mix them freely, e.g. `player:@Nora character:Finian Goodbarrel`. Someone named twice is rolled once.
 
 A natural 20 or 1 shows in bold. The roll uses the character's current value, including anything set by hand.
 

@@ -11,9 +11,10 @@ that in Server Settings > Integrations):
   /roll <dice> [label] [secret] [channel]   roll dice. For everyone. Public unless secret:True
   /thread new|add|remove|close|reopen|list  private side threads for some players and the GM
   /character link|list|show|set|refresh|unlink   each player's modifiers, from D&D Beyond or set by hand
-  /check <skill> [player] [roll] [secret] [everyone] [player2-4]   roll a skill or save with a character's
-                                            modifier. For everyone, public unless secret:True. The GM
-                                            can roll several players, the whole party, or everyone here
+  /check <skill> [player] [character] [roll] [secret] [everyone] [player2-4] [character2-4]
+                                            roll a skill or save with a character's modifier. For everyone,
+                                            public unless secret:True. The GM can roll by player or character,
+                                            several at once, the whole party, or everyone here
 """
 import io
 import json
@@ -1289,16 +1290,43 @@ async def people_here(interaction: discord.Interaction, user_ids: list[int]) -> 
     return here
 
 
+async def character_autocomplete(interaction: discord.Interaction, current: str):
+    """Characters to pick: all of them for the GM, a player's own for a player."""
+    current, gm = current.lower(), is_gm(interaction)
+    names = sorted({e.get("name", "?") for uid, e in bot.characters.all_in(interaction.guild_id)
+                    if gm or uid == interaction.user.id})
+    return [app_commands.Choice(name=n[:100], value=n[:100]) for n in names if current in n.lower()][:25]
+
+
+class CheckProblem(Exception):
+    """Why /check can't roll. The message is shown only to whoever typed it."""
+
+
+def find_character(guild_id: int, text: str) -> int:
+    """The player whose character is called exactly this (any case, as autocomplete gives it)."""
+    wanted = " ".join(text.lower().split())
+    for uid, entry in bot.characters.all_in(guild_id):
+        if entry.get("name", "").lower() == wanted:
+            return uid
+    raise CheckProblem(f"Nobody has a character called `{text}`. Pick one from the list.")
+
+
 @bot.tree.command(name="check", description="Roll a skill, ability check or save with your character's modifier")
 @app_commands.describe(skill="e.g. Perception, Wisdom save, Initiative",
                        player="GM only: whose character to roll for (default: yours)",
+                       character="GM only: which character to roll for, by name (instead of `player`)",
                        roll="Advantage or disadvantage (default: normal)",
                        secret="True: only you see the roll. Default: public",
                        everyone="GM only: roll the whole party, or everyone in this thread or channel, highest first",
-                       player2="GM only: another player to roll with `player`",
-                       player3="GM only: another player to roll with `player`",
-                       player4="GM only: another player to roll with `player`")
-@app_commands.autocomplete(skill=stat_autocomplete)
+                       player2="GM only: another player to roll as well",
+                       player3="GM only: another player to roll as well",
+                       player4="GM only: another player to roll as well",
+                       character2="GM only: another character to roll as well",
+                       character3="GM only: another character to roll as well",
+                       character4="GM only: another character to roll as well")
+@app_commands.autocomplete(skill=stat_autocomplete, character=character_autocomplete,
+                           character2=character_autocomplete, character3=character_autocomplete,
+                           character4=character_autocomplete)
 @app_commands.choices(roll=[app_commands.Choice(name="Normal", value="normal"),
                             app_commands.Choice(name="Advantage", value="advantage"),
                             app_commands.Choice(name="Disadvantage", value="disadvantage")],
@@ -1306,26 +1334,36 @@ async def people_here(interaction: discord.Interaction, user_ids: list[int]) -> 
                                 app_commands.Choice(name="Everyone here (this thread or channel)", value="here")])
 @app_commands.guild_only()
 async def quick_check(interaction: discord.Interaction, skill: str, player: discord.Member | None = None,
-                      roll: str = "normal", secret: bool | None = None, everyone: str | None = None,
+                      character: str | None = None, roll: str = "normal", secret: bool | None = None,
+                      everyone: str | None = None,
                       player2: discord.Member | None = None, player3: discord.Member | None = None,
-                      player4: discord.Member | None = None):
-    """Everyone can check. Players roll their own linked character. The GM can roll for any player, for
-    several at once, or for everyone in the party or in this thread ("does anyone notice?")."""
+                      player4: discord.Member | None = None,
+                      character2: str | None = None, character3: str | None = None, character4: str | None = None):
+    """Everyone can check. Players roll their own linked character. The GM can roll for any players or
+    characters, several at once, or for everyone in the party or in this thread ("does anyone notice?")."""
     def no(text: str):
         return interaction.response.send_message(text, ephemeral=True)
 
     gm = is_gm(interaction)
-    extra = [p for p in (player2, player3, player4) if p]
-    if player and player.id != interaction.user.id and not gm:
-        return await no("You can only roll for your own character. Leave out `player`.")
-    if (everyone or extra) and not gm:
-        return await no("Only the GM can roll for several characters at once.")
-    if everyone and (player or extra):
-        return await no("Pick players or `everyone`, not both.")
+    players = [p for p in (player, player2, player3, player4) if p]
+    names = [c for c in (character, character2, character3, character4) if c]
+    targets = {p.id: p.mention for p in players}           # who to roll for → how to name them in a reply
+    try:
+        for name in names:
+            targets.setdefault(find_character(interaction.guild_id, name), f"**{name}**")
+    except CheckProblem as e:
+        return await no(str(e))
+    if not gm:
+        if everyone or len(players) + len(names) > 1:
+            return await no("Only the GM can roll for several characters at once.")
+        if any(uid != interaction.user.id for uid in targets):
+            return await no("You can only roll for your own character. Leave out `player` and `character`.")
+    if everyone and targets:
+        return await no("Pick players or characters, or `everyone`, not both.")
     key = stat_key(skill)
     if key is None:
         return await no(f"I don't know `{skill}`. Pick a skill, ability, save or Initiative from the list.")
-    if everyone or extra:
+    if everyone or len(targets) > 1:
         linked = sorted(bot.characters.all_in(interaction.guild_id), key=lambda x: x[1].get("name", ""))
         if everyone == "here":
             try:
@@ -1334,8 +1372,7 @@ async def quick_check(interaction: discord.Interaction, skill: str, player: disc
                 return await no(f"Couldn't tell who is in this channel: {e.text or e}")
             linked = [(uid, e) for uid, e in linked if uid in here]
         elif not everyone:
-            wanted = {p.id for p in (player, *extra) if p}
-            linked = [(uid, e) for uid, e in linked if uid in wanted]
+            linked = [(uid, e) for uid, e in linked if uid in targets]
         entries, seen = [], set()
         for _, entry in linked:
             same = entry.get("ddb_id") or id(entry)       # a character linked to two players is rolled once
@@ -1348,15 +1385,15 @@ async def quick_check(interaction: discord.Interaction, skill: str, player: disc
             return await no(f"Nobody {where}has a character with a {chars.STATS[key]} value. "
                             f"Use `/character link`, or `/character set` to type it in.")
         return await post_roll(interaction, text[:MAX_LEN], gm, secret)
-    who = player or interaction.user
-    entry = bot.characters.get(interaction.guild_id, who.id)
+    who, label = next(iter(targets.items()), (interaction.user.id, None))
+    entry = bot.characters.get(interaction.guild_id, who)
     modifier = chars.value_of(entry, key) if entry else None
     if modifier is None:
-        if who.id == interaction.user.id and gm:
-            return await no("You don't have a character. Pick a `player` to roll for.")
-        if who.id == interaction.user.id:
+        if who == interaction.user.id and gm:
+            return await no("You don't have a character. Pick a `player` or `character` to roll for.")
+        if who == interaction.user.id:
             return await no("You don't have a character yet. Ask the GM to link it with `/character link`.")
-        return await no(f"{who.mention} has no {chars.STATS[key]} value yet. "
+        return await no(f"{label} has no {chars.STATS[key]} value yet. "
                         f"Use `/character link`, or `/character set` to type it in.")
     line = checks.quick_line(entry["name"], key, modifier, roll)      # the character's name, e.g. Darret
     await post_roll(interaction, line, gm, secret)

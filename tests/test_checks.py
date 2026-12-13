@@ -249,7 +249,7 @@ class BotCheckTests(unittest.IsolatedAsyncioTestCase):
     async def test_player_can_check_secretly_with_advantage(self):
         i = self.command(PLAYER)
         with patch.object(gmbot, "is_gm", return_value=False), fixed(12, 3):
-            await gmbot.quick_check.callback(i, "perception", None, "advantage", True)
+            await gmbot.quick_check.callback(i, "perception", roll="advantage", secret=True)
         args, kw = i.response.send_message.call_args
         self.assertIn("Perception (advantage): 2d20kh1", args[0])
         self.assertTrue(kw["ephemeral"])
@@ -359,11 +359,69 @@ class BotCheckTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_several_players_is_gm_only_and_not_with_everyone(self):
         i = self.command(PLAYER)
-        await self.quick(i, "Perception", player2=self.member, gm=False)
+        await self.quick(i, "Perception", self.member, player2=MagicMock(id=23), gm=False)
         self.assertIn("Only the GM", i.response.send_message.call_args.args[0])
         i = self.command(GM)
         await self.quick(i, "Perception", player2=self.member, everyone="here", gm=True)
         self.assertIn("not both", i.response.send_message.call_args.args[0])
+
+    # ---- by character name
+
+    async def test_gm_checks_a_character_by_name(self):
+        self.three_more()
+        i = self.command(GM)
+        await self.quick(i, "Perception", character="vesk", gm=True)
+        self.assertEqual(self.channel.send.call_args.args[0], "🎲 **Vesk** · Perception: 1d20 (12) + 3 = **15**")
+
+    async def test_only_the_whole_name_matches(self):
+        self.characters.set_override(GUILD, 20, "perception", 3, "Nina Wildbranch")
+        i = self.command(GM)
+        await self.quick(i, "Perception", character="nina  WILDBRANCH", gm=True)
+        self.assertIn("**Nina Wildbranch**", self.channel.send.call_args.args[0])
+        i = self.command(GM)
+        await self.quick(i, "Perception", character="Wild", gm=True)
+        self.assertIn("Nobody has a character called `Wild`", i.response.send_message.call_args.args[0])
+        i = self.command(GM)
+        await self.quick(i, "Perception", character="Bob", gm=True)
+        self.assertIn("Nobody has a character called `Bob`", i.response.send_message.call_args.args[0])
+
+    async def test_players_and_characters_mixed(self):
+        self.three_more()
+        i = self.command(GM)
+        with patch.object(gmbot, "is_gm", return_value=True), fixed(10, 4, 7):
+            await gmbot.quick_check.callback(i, "Perception", self.member, character="Pip", character2="Thorin",
+                                             character3="Nina", secret=True)
+        # Thorin by player and by name is rolled once; rolled in name order (Nina 10, Pip 4, Thorin 7)
+        self.assertEqual(i.response.send_message.call_args.args[0].split("\n"),
+                         ["🎲 **Thorin** · Perception: 1d20 (7) + 5 = **12**",
+                          "🎲 **Nina** · Perception: 1d20 (10) = **10**",
+                          "🎲 **Pip** · Perception: 1d20 (4) + 1 = **5**"])
+
+    async def test_character_with_no_value(self):
+        self.characters.set_override(GUILD, 23, "stealth", 2, "Pip")
+        i = self.command(GM)
+        await self.quick(i, "Perception", character="Pip", gm=True)
+        self.assertIn("**Pip** has no Perception value", i.response.send_message.call_args.args[0])
+
+    async def test_player_may_name_only_their_own_character(self):
+        self.three_more()
+        i = self.command(PLAYER)
+        await self.quick(i, "Perception", character="Thorin", gm=False)
+        self.assertIn("**Thorin**", i.response.send_message.call_args.args[0])
+        i = self.command(PLAYER)
+        await self.quick(i, "Perception", character="Vesk", gm=False)
+        self.assertIn("only roll for your own", i.response.send_message.call_args.args[0])
+
+    async def test_character_autocomplete(self):
+        self.three_more()
+        i = self.command(GM)
+        with patch.object(gmbot, "is_gm", return_value=True):
+            names = [c.name for c in await gmbot.character_autocomplete(i, "i")]
+        self.assertEqual(names, ["Nina", "Pip", "Thorin"])
+        i = self.command(PLAYER)
+        with patch.object(gmbot, "is_gm", return_value=False):
+            names = [c.name for c in await gmbot.character_autocomplete(i, "")]
+        self.assertEqual(names, ["Thorin"])
 
     async def test_unknown_skill(self):
         i = self.command(PLAYER)
